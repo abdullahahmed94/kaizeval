@@ -106,7 +106,7 @@ class Session:
             assert response.status_code == expect, f"{method} {path} -> {response.status_code}: {response.text[:500]}"
         elif response.status_code >= 400:
             raise AssertionError(f"{method} {path} -> {response.status_code}: {response.text[:500]}")
-        if response.headers.get("content-type", "").startswith("application/json"):
+        if response.content and response.headers.get("content-type", "").startswith("application/json"):
             return response.json()
         return response.text
 
@@ -203,6 +203,7 @@ class MockModel:
         self.reject_response_format = False
         self.reject_temperature = False   # like hosted models that reason before answering
         self.finish_reason: str | None = None
+        self.judge: Any = None            # optional function(inputs) -> judgment, to script a judge's behaviour
         app = FastAPI()
 
         @app.post("/v1/chat/completions")
@@ -221,6 +222,10 @@ class MockModel:
                 if isinstance(step, int):
                     return JSONResponse(status_code=step, content={"error": "scripted failure"})
                 content = step
+            elif self.judge is not None and '"dimensions"' in body["messages"][1]["content"] \
+                    and '"judgments"' not in body["messages"][1]["content"]:
+                match = re.search(r"<input>\n(.*)\n</input>", body["messages"][1]["content"], re.S)
+                content = json.dumps(self.judge(json.loads(match.group(1))))
             else:
                 content = json.dumps(self.answer(body))
             return {"model": body.get("model"),

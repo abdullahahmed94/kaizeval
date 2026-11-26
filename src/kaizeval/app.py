@@ -110,9 +110,9 @@ def create_app() -> FastAPI:
             return JSONResponse(status_code=503, content={"status": "database unavailable"})
         return JSONResponse(content={"status": "ready", "worker_mode": settings.worker_mode, "offline": settings.offline})
 
-    from .api import auth, knowledge, runs, setup
+    from .api import auth, knowledge, runs, setup, trust
 
-    for module in (auth, setup, knowledge, runs):
+    for module in (auth, setup, knowledge, runs, trust):
         app.include_router(module.router, prefix="/api/v1")
 
     index = WEBUI / "index.html"

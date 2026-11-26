@@ -6,6 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Trust ([docs/TRUST.md](docs/TRUST.md)): measure the model reviewers against people.
+  - Golden sets: import agent answers that people have judged (`POST /golden-sets:import`,
+    console page "Trust"). Labels produced by a model are kept apart and never count as evidence.
+  - Judge calibration (`POST /calibration-runs`): agreement with people with a 95% interval,
+    wrong answers accepted, right answers rejected, high-severity misses, Cohen's kappa, score
+    error, a breakdown by category, and every disagreement with the judge's reason.
+    A judge is not called calibrated on agreement alone: it must also reject most of the answers
+    people rejected, and the golden set must contain enough of them.
+    Answers with no reference answer, key facts or evidence are counted and left out: with
+    nothing to check against they measure a judge's habit, not its accuracy.
+    An interrupted calibration continues: judgments are kept as they are made, and the next
+    calibration of the same golden set with the same judge asks only for the missing ones.
+  - Consistency: answers are judged again after surface-only changes (repeat, line breaks, a
+    polite closing sentence); verdicts that change are counted.
+  - A decision for every evaluation run: `PASS`, `REVIEW REQUIRED`, `FAIL` or
+    `INSUFFICIENT EVIDENCE`, with reasons, in the API, the console, the report and
+    `kaizeval run`. A critical failure is never outweighed by the overall score, and a
+    model-reviewed run is `INSUFFICIENT EVIDENCE` until its judges are calibrated.
+  - `trust:` in the project file.
+
+### Changed
+- Waiting for a job (`kaizeval run`, the CLI) no longer stops after one hour of total duration; it
+  stops when the job reports no progress for that long. Long runs with slow models finish.
+- On Windows, `kaizeval run` asks the system not to go to sleep while a run is in progress.
+- Model and agent calls are faster: the TLS context is built once instead of for every call
+  (about one second per call on some machines).
+
 ## [0.3.0]
 
 ### Added

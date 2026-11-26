@@ -23,6 +23,7 @@ from ..models import (
     utcnow,
 )
 from .stats import compare_runs
+from .trust import run_trust
 
 SYNTHETIC_BANNER = ("SYNTHETIC RESULT: produced with the deterministic fake model provider. It demonstrates the "
                     "workflow only and is not evidence of real agent quality or improvement.")
@@ -58,6 +59,7 @@ def evaluation_report(db: Session, run: EvaluationRun) -> dict[str, Any]:
                               "usage": {"platform_models": (run.summary or {}).get("model_usage"),
                                         "target_agent": (run.summary or {}).get("agent")},
                               "caveats": (run.summary or {}).get("caveats", [])}
+    report["trust"] = run_trust(db, run)
     if run.split == "regression":
         findings = list(db.scalars(select(Finding).where(Finding.run_id == run.id)))
         by_category: dict[str, int] = {}
@@ -178,6 +180,19 @@ def to_markdown(report: dict[str, Any]) -> str:
             lines.append(f"- **{rec['title']}** ({rec['category']}, risk {rec['risk']}, "
                          f"{rec['impact'].get('cases_affected')} case(s)) [{rec['state']}]")
         if report.get("recommendations"):
+            lines.append("")
+        trust = report.get("trust")
+        if trust:
+            lines += ["## How far to trust this result", "", f"Decision: **{trust['decision'].replace('_', ' ')}**", ""]
+            lines += [f"- {reason}" for reason in trust["reasons"]]
+            if trust["judges"]:
+                lines += ["", "| Judge | Model | Status | Agreement with people | Answers compared |", "|---|---|---|---|---|"]
+                for judge in trust["judges"]:
+                    interval = judge.get("agreement_ci95")
+                    agreement = (f"{judge['agreement']:.0%} (95% interval {interval[0]:.0%} to {interval[1]:.0%})"
+                                 if judge.get("agreement") is not None and interval else "not measured")
+                    lines.append(f"| {judge['role']} | {judge['model']} | {judge['status'].replace('_', ' ')} | "
+                                 f"{agreement} | {judge.get('items') or 0} |")
             lines.append("")
     else:
         lines += [f"Status: **{report['status']}**. Stop reason: {report.get('stop_reason') or 'n/a'}. "

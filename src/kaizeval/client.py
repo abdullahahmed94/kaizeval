@@ -40,12 +40,16 @@ class Api:
         return response.json() if response.content else None
 
     def wait_job(self, ws: str, job: dict[str, Any], timeout: float = 3600) -> dict[str, Any]:
-        deadline = time.time() + timeout
+        """Wait for a job. ``timeout`` is how long the job may go without reporting progress, not a limit on
+        its total duration: a long evaluation with a slow model is not an error as long as it keeps moving."""
+        last_progress, last_change = job.get("progress"), time.monotonic()
         while job["status"] in ("queued", "running"):
-            if time.time() > deadline:
-                raise ApiError("TIMEOUT", "timed out waiting for the job to finish")
+            if time.monotonic() - last_change > timeout:
+                raise ApiError("TIMEOUT", f"the job reported no progress for {int(timeout // 60)} minute(s)")
             time.sleep(0.4)
             job = self.call("GET", f"/workspaces/{ws}/jobs/{job['id']}")
+            if job.get("progress") != last_progress:
+                last_progress, last_change = job.get("progress"), time.monotonic()
         if job["status"] == "failed":
             raise ApiError("JOB_FAILED", job.get("error") or "job failed")
         return job

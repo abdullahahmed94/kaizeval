@@ -10,11 +10,14 @@ Two goals:
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import socket
+import ssl
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+import certifi
 import httpx
 
 CONNECT_TIMEOUT_S = 15.0
@@ -95,6 +98,13 @@ def check_url(url: str, policy: EgressPolicy) -> str:
     return "loopback" if kinds == {"loopback"} else "private"
 
 
+@functools.lru_cache(maxsize=1)
+def _tls_context() -> ssl.SSLContext:
+    """One shared TLS context. Building it reads the whole CA bundle, which costs about a second
+    on some machines, so it must not be rebuilt for every model or agent call."""
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def guarded_client(policy: EgressPolicy, *, timeout: float = 30.0, headers: dict | None = None) -> httpx.Client:
     """An httpx client that re-checks every request URL and never follows redirects."""
 
@@ -102,6 +112,7 @@ def guarded_client(policy: EgressPolicy, *, timeout: float = 30.0, headers: dict
         check_url(str(request.url), policy)
 
     return httpx.Client(
+        verify=_tls_context(),
         # An unreachable host should fail in seconds, not after the whole answer timeout.
         timeout=httpx.Timeout(timeout, connect=min(timeout, CONNECT_TIMEOUT_S)),
         headers=headers,

@@ -49,6 +49,7 @@ flowchart TB
 | `storage` | Object storage abstraction (filesystem, S3-compatible) |
 | `gateway` | LLM Gateway: providers, prompts, output schemas, the fake provider |
 | `connectors` | `AgentAdapter` contract, `http_chat` and `local_config` adapters, hosted-platform adapters (Amazon Bedrock agents, AgentCore, Salesforce Agentforce), registry |
+| `services.trust` | Golden sets, judge calibration against human labels, consistency checks, the run decision |
 | `aws` | Request signing (Signature Version 4), credential parsing and event-stream decoding for the AWS integrations |
 | `documents`, `ground_truth` | Parsing and chunking; `GroundTruthProvider` contract and the document provider |
 | `services.specs` | Versioned specifications |

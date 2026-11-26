@@ -7,12 +7,15 @@ import type {
   AgentConfiguration,
   AuditEvent,
   AuthResult,
+  CalibrationRun,
   Candidate,
   CaseResult,
   ChunkPage,
   Coverage,
   Dataset,
   Dict,
+  GoldenImportResult,
+  GoldenSet,
   EvaluationRun,
   Evidence,
   Finding,
@@ -41,6 +44,7 @@ import type {
   Usage,
   VerifyAgentResult,
   Workspace,
+  RunTrust,
 } from "./types";
 
 const BASE = "/api/v1";
@@ -255,6 +259,21 @@ export function workspaceApi(ws: string) {
     setMember: (email: string, role: Role) =>
       request<{ user_id: string; email: string; role: Role }>("PUT", `${w}/members`, { body: { email, role } }),
     removeMember: (userId: string) => request<void>("DELETE", `${w}/members/${userId}`),
+
+    // trust
+    importGoldenSet: (file: File, name?: string) => {
+      const form = new FormData();
+      form.append("file", file);
+      if (name) form.append("name", name);
+      return request<GoldenImportResult>("POST", `${w}/golden-sets:import`, { form });
+    },
+    goldenSets: () => request<Page<GoldenSet>>("GET", `${w}/golden-sets`, { query: { limit: 100 } }),
+    deleteGoldenSet: (id: string) => request<void>("DELETE", `${w}/golden-sets/${id}`),
+    startCalibration: (goldenSetId: string) =>
+      request<{ job: Job; calibration_run: CalibrationRun }>("POST", `${w}/calibration-runs`, { body: { golden_set_id: goldenSetId } }),
+    calibrationRuns: () => request<Page<CalibrationRun>>("GET", `${w}/calibration-runs`, { query: { limit: 100 } }),
+    calibrationRun: (id: string) => request<CalibrationRun>("GET", `${w}/calibration-runs/${id}`),
+    runTrust: (runId: string) => request<RunTrust>("GET", `${w}/evaluation-runs/${runId}/trust`),
 
     // jobs
     job: (id: string) => request<Job>("GET", `${w}/jobs/${id}`),

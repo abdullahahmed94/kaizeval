@@ -143,6 +143,20 @@ The table below is generated from the application (`python scripts/gen_api_refer
 | `POST` | `/workspaces/{ws}/datasets/{dataset_id}/holdout:rotate` | editor | Rotate |
 | `POST` | `/workspaces/{ws}/datasets/{dataset_id}/stale:retire` | editor | Retire regression cases whose evidence came from a document version that has been replaced |
 
+### Trust: golden sets and judge calibration
+
+| Method | Path (under `/api/v1`) | Minimum role | Purpose |
+|---|---|---|---|
+| `POST` | `/workspaces/{ws}/golden-sets:import` | editor | Import answers that people have labelled (.csv, .jsonl, .json) |
+| `GET` | `/workspaces/{ws}/golden-sets` | viewer | List golden sets |
+| `GET` | `/workspaces/{ws}/golden-sets/{golden_set_id}` | viewer | Get golden set |
+| `GET` | `/workspaces/{ws}/golden-sets/{golden_set_id}/items` | viewer | Golden items |
+| `DELETE` | `/workspaces/{ws}/golden-sets/{golden_set_id}` | owner | Delete golden set |
+| `POST` | `/workspaces/{ws}/calibration-runs` | editor | Let every configured judge label the golden set, and compare it with the human labels |
+| `GET` | `/workspaces/{ws}/calibration-runs` | viewer | List calibrations |
+| `GET` | `/workspaces/{ws}/calibration-runs/{run_id}` | viewer | Get calibration |
+| `GET` | `/workspaces/{ws}/judges` | viewer | Every judge that has been calibrated in this workspace, with its newest result |
+
 ### Evaluation and recommendations
 
 | Method | Path (under `/api/v1`) | Minimum role | Purpose |
@@ -157,6 +171,7 @@ The table below is generated from the application (`python scripts/gen_api_refer
 | `GET` | `/workspaces/{ws}/recommendations` | viewer | List recommendations |
 | `PATCH` | `/workspaces/{ws}/recommendations/{recommendation_id}` | reviewer | Set recommendation state |
 | `POST` | `/workspaces/{ws}/runs/{run_id}/cancel` | editor | Cancel a queued or running evaluation or optimization run |
+| `GET` | `/workspaces/{ws}/evaluation-runs/{run_id}/trust` | viewer | PASS, REVIEW_REQUIRED, FAIL or INSUFFICIENT_EVIDENCE for one run, with the reasons |
 
 ### Optimization, candidates and release
 

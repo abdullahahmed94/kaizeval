@@ -844,3 +844,80 @@ export interface AuditEvent {
   detail: Dict;
   created_at: string;
 }
+
+// --- trust ---
+
+export interface GoldenSet {
+  id: string;
+  name: string;
+  description: string;
+  source: string;
+  items: number;
+  human_items: number;
+  created_at: string;
+}
+
+export interface GoldenImportResult {
+  golden_set: GoldenSet;
+  import: {
+    imported: number; human_labelled: number; model_labelled: number; human_pass: number; human_fail: number;
+    without_reference: number;
+    skipped: Record<string, number>;
+  };
+}
+
+export type JudgeStatus = "calibrated" | "unreliable" | "insufficient_evidence" | "not_calibrated";
+
+export interface JudgeCalibration {
+  role: string;
+  model: string;
+  prompt_version: string;
+  synthetic: boolean;
+  status: JudgeStatus;
+  reasons: string[];
+  items: number;
+  agreement: number | null;
+  agreement_ci95: [number, number] | null;
+  kappa: number | null;
+  human_fail: number;
+  human_pass: number;
+  false_pass: number;
+  false_pass_rate: number | null;
+  false_pass_ci95: [number, number] | null;
+  false_fail: number;
+  false_fail_rate: number | null;
+  critical_missed: number;
+  errors: number;
+  consistency?: Record<string, {
+    description: string; items: number; flips: number; flip_rate: number | null; flip_ci95: [number, number] | null;
+    mean_score_shift: number | null;
+  }>;
+  disagreements?: {
+    item_id: string; position: number; human_verdict: string; judge_verdict: string; judge_score: number; rationale: string;
+  }[];
+}
+
+export interface CalibrationRun {
+  id: string;
+  golden_set_id: string;
+  status: string;
+  error: string | null;
+  synthetic: boolean;
+  job_id: string | null;
+  created_at: string;
+  finished_at: string | null;
+  result: { judges: JudgeCalibration[]; human_items: number; excluded_model_labelled: number;
+    excluded_without_reference?: { items: number; human_pass: number; human_fail: number }; caveats: string[] } | null;
+}
+
+export interface RunTrust {
+  decision: "PASS" | "REVIEW_REQUIRED" | "FAIL" | "INSUFFICIENT_EVIDENCE";
+  reasons: string[];
+  basis: string;
+  scored_cases: number;
+  min_cases: number;
+  judges: {
+    role: string; model: string; status: JudgeStatus; judgments: number; items?: number | null; agreement?: number | null;
+    agreement_ci95?: [number, number] | null;
+  }[];
+}

@@ -13,6 +13,7 @@ import {
 import { formatCost, formatMs, formatPercent, humanize } from "../format";
 import { useAction, useLoad, useNames } from "../hooks";
 import type { CaseResult, EvaluationRun, RunSummary } from "../types";
+import { JUDGE_TONE } from "./Trust";
 
 const PAGE = 25;
 const VERDICTS = ["pass", "fail", "needs_human_review", "n/a"];
@@ -21,10 +22,54 @@ function methodCounts(methods: Record<string, number>): string {
   return Object.entries(methods).map(([method, count]) => `${humanize(method).toLowerCase()}: ${count}`).join(", ");
 }
 
+const DECISION_TONE: Record<string, "ok" | "warn" | "bad"> = {
+  PASS: "ok", REVIEW_REQUIRED: "warn", INSUFFICIENT_EVIDENCE: "warn", FAIL: "bad",
+};
+
+function TrustPanel({ runId }: { runId: string }) {
+  const { api } = useSession();
+  const trust = useLoad(() => api.runTrust(runId), [api, runId]);
+  if (!trust.data) return <ErrorNote error={trust.error} />;
+  const data = trust.data;
+  return (
+    <Card title="How far to trust this result" actions={<Link className="btn btn-small" to="/trust">Calibrate judges</Link>}>
+      <p>
+        <Badge tone={DECISION_TONE[data.decision] ?? "warn"}>{humanize(data.decision)}</Badge>{" "}
+        <span className="muted">based on {data.basis}, {data.scored_cases} scored case(s)</span>
+      </p>
+      <ul className="caveats">
+        {data.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
+      </ul>
+      {data.judges.length > 0 && (
+        <TableWrap>
+          <table className="data">
+            <thead><tr><th>Judge</th><th>Model</th><th>Compared with people</th><th>Agreement</th><th>Judgments in this run</th></tr></thead>
+            <tbody>
+              {data.judges.map((judge) => (
+                <tr key={`${judge.role}-${judge.model}`}>
+                  <td>{humanize(judge.role)}</td>
+                  <td><code>{judge.model}</code></td>
+                  <td><Badge tone={JUDGE_TONE[judge.status] ?? "neutral"}>{humanize(judge.status)}</Badge></td>
+                  <td className="num">
+                    {judge.agreement === null || judge.agreement === undefined ? "—"
+                      : `${formatPercent(judge.agreement)} of ${judge.items ?? 0} answers`}
+                  </td>
+                  <td className="num">{judge.judgments}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
+      )}
+    </Card>
+  );
+}
+
 function Summary({ run, summary }: { run: EvaluationRun; summary: RunSummary }) {
   const agreement = summary.evaluator_agreement;
   return (
     <>
+      <TrustPanel runId={run.id} />
       <Card title="Result">
         {summary.partial && (
           <Notice tone="warn" title="Partial result">

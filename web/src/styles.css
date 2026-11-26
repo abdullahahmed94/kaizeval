@@ -1024,3 +1024,10 @@ pre.code {
 }
 
 .login-form h2 { margin-bottom: 0.6rem; }
+
+/* trust */
+.judge { padding: 0.75rem 0 1rem; border-top: 1px solid var(--border); }
+.judge:first-child { border-top: 0; padding-top: 0; }
+.judge h4 { margin: 0 0 0.5rem; }
+table.data td.actions { text-align: right; }
+table.data td.actions .btn { margin: 0.15rem 0 0.15rem 0.4rem; }

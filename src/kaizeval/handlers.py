@@ -8,8 +8,8 @@ from . import audit
 from .db import session_factory
 from .gateway import GatewayError
 from .jobs import ORPHAN_HOOKS, JobContext, JobFailed, handler
-from .models import Dataset, EvaluationRun, Job, OptimizationRun, utcnow
-from .services import datasets, diagnostics, optimization, specs
+from .models import CalibrationRun, Dataset, EvaluationRun, Job, OptimizationRun, utcnow
+from .services import datasets, diagnostics, optimization, specs, trust
 from .services.datasets import HoldoutAccess
 from .services.evaluation import execute_run
 
@@ -104,6 +104,22 @@ def run_evaluation(ctx: JobContext) -> dict[str, Any]:
         db.close()
 
 
+@handler("calibration.run")
+def run_calibration(ctx: JobContext) -> dict[str, Any]:
+    db = session_factory()()
+    try:
+        run = db.get(CalibrationRun, ctx.payload["calibration_run_id"])
+        if run is None:
+            raise JobFailed("calibration run not found")
+        run = trust.execute_calibration(db, run.id, ctx=ctx)
+        if run.status == "failed":
+            raise JobFailed(run.error or "calibration failed")
+        return {"calibration_run_id": run.id, "status": run.status,
+                "judges": [{"role": j["role"], "status": j["status"]} for j in (run.result or {}).get("judges", [])]}
+    finally:
+        db.close()
+
+
 @handler("optimization.run")
 def run_optimization(ctx: JobContext) -> dict[str, Any]:
     db = session_factory()()
@@ -134,6 +150,10 @@ def _mark_orphaned_run(db: Any, job: Job) -> None:
             for run in db.query(EvaluationRun).filter(EvaluationRun.optimization_run_id == optimization_run.id,
                                                       EvaluationRun.status.in_(("queued", "running"))):
                 run.status, run.error, run.finished_at = "failed", message, utcnow()
+    elif job.kind == "calibration.run":
+        calibration = db.get(CalibrationRun, payload.get("calibration_run_id"))
+        if calibration is not None and calibration.status in ("queued", "running"):
+            calibration.status, calibration.error, calibration.finished_at = "failed", message, utcnow()
     elif job.kind == "dataset.generate":
         dataset = db.get(Dataset, payload.get("dataset_id"))
         if dataset is not None and dataset.status == "generating":

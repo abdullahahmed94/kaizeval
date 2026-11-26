@@ -368,6 +368,56 @@ class Approval(_Scoped, Base):
     consumed: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+# --- trust --------------------------------------------------------------------------------
+
+
+class GoldenSet(_Scoped, Base):
+    """Answers that people have already labelled: the yardstick for the model judges."""
+
+    __tablename__ = "golden_sets"
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(300), default="")
+    items: Mapped[int] = mapped_column(Integer, default=0)
+    human_items: Mapped[int] = mapped_column(Integer, default=0)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+class GoldenItem(_Scoped, Base):
+    __tablename__ = "golden_items"
+    golden_set_id: Mapped[str] = mapped_column(String(32), ForeignKey("golden_sets.id"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text)  # the agent answer that was labelled
+    # {"behavior": "answer"|"abstain", "answer": str, "key_facts": [str]}
+    expected: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    evidence: Mapped[str] = mapped_column(Text, default="")
+    human_verdict: Mapped[str] = mapped_column(String(10))  # pass | fail
+    human_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    severity: Mapped[str] = mapped_column(String(20), default="normal")
+    category: Mapped[str] = mapped_column(String(80), default="general")
+    language: Mapped[str] = mapped_column(String(20), default="")
+    # human | model. Only human labels count as evidence about a judge.
+    label_source: Mapped[str] = mapped_column(String(10), default="human")
+    labelers: Mapped[int] = mapped_column(Integer, default=1)
+    notes: Mapped[str] = mapped_column(Text, default="")
+
+
+class CalibrationRun(_Scoped, Base):
+    __tablename__ = "calibration_runs"
+    golden_set_id: Mapped[str] = mapped_column(String(32), ForeignKey("golden_sets.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="queued")  # queued | running | completed | failed | cancelled
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    # every judgment as it is made, so an interrupted calibration continues instead of starting again
+    judgments: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    synthetic: Mapped[bool] = mapped_column(Boolean, default=False)
+    job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AuditEvent(_Scoped, Base):
     __tablename__ = "audit_events"
     user_id: Mapped[str | None] = mapped_column(String(32), nullable=True)

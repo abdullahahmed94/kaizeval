@@ -15,7 +15,7 @@ os.environ.setdefault("KAIZEVAL_DATA_DIR", tempfile.mkdtemp(prefix="kaizeval-doc
 
 from fastapi.routing import APIRoute  # noqa: E402
 
-from kaizeval.api import auth, knowledge, runs, setup  # noqa: E402
+from kaizeval.api import auth, knowledge, runs, setup, trust  # noqa: E402
 
 START, END = "<!-- routes:start -->", "<!-- routes:end -->"
 GROUPS = [
@@ -24,6 +24,7 @@ GROUPS = [
     ("Agents", ("/agent-adapters", "/agents")),
     ("Knowledge and specifications", ("/documents", "/evidence", "/specifications")),
     ("Datasets", ("/datasets",)),
+    ("Trust: golden sets and judge calibration", ("/golden-sets", "/calibration-runs", "/judges")),
     ("Evaluation and recommendations", ("/evaluation-runs", "/compare", "/recommendations", "/runs/{run_id}/cancel")),
     ("Optimization, candidates and release", ("/optimization-runs", "/candidate-patches", "/candidates", "/experiments")),
     ("Reports, audit and jobs", ("/reports", "/audit", "/jobs")),
@@ -44,7 +45,7 @@ def describe(route: APIRoute) -> tuple[str, str]:
 
 
 def main() -> None:
-    routes = [r for module in (auth, setup, knowledge, runs) for r in module.router.routes if isinstance(r, APIRoute)]
+    routes = [r for module in (auth, setup, knowledge, runs, trust) for r in module.router.routes if isinstance(r, APIRoute)]
     rows: dict[str, list[str]] = {title: [] for title, _ in GROUPS}
     for route in routes:
         short = route.path.replace("{workspace_id}", "{ws}")

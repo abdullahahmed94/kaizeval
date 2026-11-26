@@ -89,6 +89,17 @@ evaluation:
   require_citations: true
   # repeats: 3             # ask every question this many times and average (for agents whose answers vary)
 
+# --- 5b. How far can the reviewers be trusted? (optional) ----------------------------------
+# Give answers that people have already labelled (question, agent_answer, human_verdict). Every
+# reviewer labels them too, and the result says how often it agrees with people. Without this,
+# model-reviewed scores are reported as "insufficient evidence". See docs/TRUST.md.
+# trust:
+#   golden: golden/labelled-answers.csv
+#   min_items: 30          # human-labelled answers needed before a conclusion is drawn
+#   min_agreement: 0.7     # required lower bound of the 95% interval of agreement with people
+#   min_rejected: 10       # answers people rejected that the file must contain
+#   max_false_pass: 0.2    # tolerated share of those that a reviewer accepts
+
 # --- 6. Automatic improvement (only for agents with candidate_protocol: true) --------------
 # The loop stops when the target is reached, or when three cycles in a row leave the score
 # unchanged. It then exits with the remaining recommendations and a report, and waits for you:
@@ -107,6 +118,9 @@ DEFAULTS: dict[str, Any] = {
     "evaluation": {"reviewers": 2, "target": 1.0, "require_citations": True, "repeats": 1,
                    "max_agent_calls": None, "max_model_calls": None},
     "optimize": {"enabled": False, "max_rounds": None, "stagnation_rounds": 3},
+    "trust": {"golden": None, "min_items": None, "min_rejected": None, "min_agreement": None, "max_false_pass": None,
+              "max_flip_rate": None, "consistency_items": None,
+              "min_cases": None},
 }
 
 MODEL_KEYS = {"kind", "base_url", "model", "allow_public", "api_key_env", "params", "max_tokens", "temperature", "timeout_s",
@@ -203,6 +217,19 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def _keep_awake(on: bool) -> None:
+    """A run can take hours; a computer that goes to sleep in the middle loses it. On Windows, ask the system
+    not to sleep while the run is in progress (the display may still turn off). Elsewhere this does nothing."""
+    if os.name != "nt":
+        return
+    import contextlib
+    import ctypes
+
+    continuous, system_required = 0x80000000, 0x00000001
+    with contextlib.suppress(Exception):  # never a reason to stop a run
+        ctypes.windll.kernel32.SetThreadExecutionState(continuous | (system_required if on else 0))
+
+
 class Engine:
     """An API endpoint to talk to: a remote server, or a local engine started for this project."""
 
@@ -215,6 +242,7 @@ class Engine:
         self.api: Api
 
     def __enter__(self) -> Engine:
+        _keep_awake(True)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         if self.state_file.exists():
             self.state = json.loads(self.state_file.read_text(encoding="utf-8"))
@@ -225,6 +253,7 @@ class Engine:
         return self
 
     def __exit__(self, *_: Any) -> None:
+        _keep_awake(False)
         self.save()
         if self.server is not None:
             self.server.should_exit = True
@@ -485,6 +514,45 @@ def _run(engine: Engine, config: dict[str, Any], root: Path, *, holdout: bool, r
     log(f"[6/7] evaluated with {reviewers} reviewer(s): overall {summary['overall']:.1%}, pass rate "
         f"{summary['pass_rate']:.1%}, critical failures {summary['critical_failures']}")
 
+    # 6b. how far the reviewers can be trusted
+    trust_cfg = config["trust"]
+    if trust_cfg.get("golden") and reviewers:
+        golden_path = root / str(trust_cfg["golden"])
+        if not golden_path.is_file():
+            raise ProjectError(f"trust.golden: {golden_path} does not exist")
+        settings = {k: trust_cfg[k] for k in ("min_items", "min_rejected", "min_agreement", "max_false_pass", "max_flip_rate",
+                                              "consistency_items")
+                    if trust_cfg.get(k) is not None}
+        fingerprint = _fingerprint({"file": hashlib.sha256(golden_path.read_bytes()).hexdigest(), "settings": settings,
+                                    "model": config["model"]})
+        if (state.get("calibration") or {}).get("fingerprint") != fingerprint:
+            # The file is imported once: a calibration that was interrupted continues on the same golden set.
+            file_hash = hashlib.sha256(golden_path.read_bytes()).hexdigest()
+            if (state.get("golden") or {}).get("file") != file_hash:
+                imported = api.call("POST", f"{base}/golden-sets:import",
+                                    files={"file": (golden_path.name, golden_path.read_bytes())}, data={"name": golden_path.stem})
+                state["golden"] = {"id": imported["golden_set"]["id"], "file": file_hash}
+                engine.save()
+            started_cal = api.call("POST", f"{base}/calibration-runs", json={
+                "golden_set_id": state["golden"]["id"], "config": settings})
+            api.wait_job(ws, started_cal["job"])
+            state["calibration"] = {"id": started_cal["calibration_run"]["id"], "fingerprint": fingerprint}
+        calibration = api.call("GET", f"{base}/calibration-runs/{state['calibration']['id']}")
+        for judge in (calibration.get("result") or {}).get("judges", []):
+            agreement = f"{judge['agreement']:.0%}" if judge.get("agreement") is not None else "n/a"
+            log(f"      reviewer {judge['role']} ({judge['model']}): {judge['status'].replace('_', ' ')}, agrees with people on "
+                f"{agreement} of {judge['items']} labelled answer(s), accepted {judge.get('false_pass', 0)} of the "
+                f"{judge.get('human_fail', 0)} that people rejected")
+        left_out = ((calibration.get("result") or {}).get("excluded_without_reference") or {})
+        if left_out.get("items"):
+            log(f"      {left_out['items']} labelled answer(s) have no reference to check against and were left out "
+                f"(people rejected {left_out['human_fail']} of them)")
+    elif trust_cfg.get("golden"):
+        notes.append("trust.golden was not used: there are no model reviewers to calibrate (evaluation.reviewers is 0).")
+    trust_params = {"target": target, **({"min_cases": int(trust_cfg["min_cases"])} if trust_cfg.get("min_cases") is not None else {})}
+    trust = api.call("GET", f"{base}/evaluation-runs/{run['id']}/trust", params=trust_params)
+    log(f"      evidence: {trust['decision'].replace('_', ' ')}")
+
     failures = []
     for item in api.call("GET", f"{base}/evaluation-runs/{run['id']}/results", params={"verdict": "fail", "limit": 8})["items"]:
         scores = item["final"].get("scores") or {}
@@ -678,6 +746,7 @@ def _run(engine: Engine, config: dict[str, Any], root: Path, *, holdout: bool, r
         "unchanged_runs": unchanged, "decision_options": options,
         "failures": failures, "recommendations": recommendations, "comparison_with_baseline": comparison,
         "optimization": optimization, "holdout": holdout_result, "report": str(report_path),
+        "trust": {"decision": trust["decision"], "reasons": trust["reasons"], "judges": trust["judges"]},
         "console": engine.url, "notes": notes, "next_steps": next_steps,
     }
     (root / STATE_DIR / "last-result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -749,6 +818,10 @@ def format_result(result: dict[str, Any]) -> str:
         lines += [f"    - {r['title']} ({r['cases_affected']} case(s))" for r in result["recommendations"]]
     lines += [f"  note: {note}" for note in result["notes"]]
     lines += [f"  next: {step}" for step in result["next_steps"]]
+    trust = result.get("trust")
+    if trust:
+        lines.append(f"  evidence: {trust['decision'].replace('_', ' ')}")
+        lines += [f"    - {reason}" for reason in trust["reasons"][:4]]
     lines.append(f"  report: {result['report']}")
     lines.append(f"  result: {'TARGET MET' if result['target_met'] else 'target not met'}")
     return "\n".join(lines)

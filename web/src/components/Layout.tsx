@@ -28,6 +28,7 @@ const NAV: { heading: string; items: NavItem[] }[] = [
     heading: "Evaluate and improve",
     items: [
       { to: "/evaluations", label: "Evaluations" },
+      { to: "/trust", label: "Trust" },
       { to: "/recommendations", label: "Recommendations" },
       { to: "/optimizations", label: "Optimization" },
     ],

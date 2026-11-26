@@ -21,6 +21,7 @@ import { OverviewPage } from "./pages/Overview";
 import { RecommendationsPage } from "./pages/Recommendations";
 import { SpecificationDetailPage } from "./pages/SpecificationDetail";
 import { SpecificationsPage } from "./pages/Specifications";
+import { TrustPage } from "./pages/Trust";
 import { WorkspacesPage } from "./pages/Workspaces";
 
 /** Everything except the login page needs a session. */
@@ -77,6 +78,7 @@ export function App() {
         <Route path="/datasets/:id" element={inWorkspace(<DatasetDetailPage />)} />
         <Route path="/evaluations" element={inWorkspace(<EvaluationsPage />)} />
         <Route path="/evaluations/:id" element={inWorkspace(<EvaluationDetailPage />)} />
+        <Route path="/trust" element={inWorkspace(<TrustPage />)} />
         <Route path="/recommendations" element={inWorkspace(<RecommendationsPage />)} />
         <Route path="/optimizations" element={inWorkspace(<OptimizationsPage />)} />
         <Route path="/optimizations/:id" element={inWorkspace(<OptimizationDetailPage />)} />
