@@ -895,6 +895,19 @@ export interface JudgeCalibration {
   disagreements?: {
     item_id: string; position: number; human_verdict: string; judge_verdict: string; judge_score: number; rationale: string;
   }[];
+  threshold_scan?: ThresholdPoint[];
+  suggested_threshold?: (ThresholdPoint & { current_threshold: number; current_agreement: number; direction: string }) | null;
+}
+
+export interface ThresholdPoint {
+  threshold: number; agreement: number | null; agreement_ci95: [number, number] | null;
+  false_pass: number; false_pass_rate: number | null; false_fail: number;
+}
+
+export interface CalibrationEstimate {
+  answers: number; excluded_without_reference: number; excluded_model_labelled: number;
+  judges: { role: string; provider_name: string; model: string; synthetic: boolean; leaves_network: boolean }[];
+  calls_per_judge: number; calls: number; approx_input_tokens: number; note: string;
 }
 
 export interface CalibrationRun {

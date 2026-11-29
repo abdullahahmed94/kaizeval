@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
@@ -29,7 +30,7 @@ def _calibration_dict(run: CalibrationRun, *, full: bool = True) -> dict[str, An
     if not full and data.get("result"):
         # the list view keeps the headline numbers and leaves the per-answer disagreements out
         data["result"] = {**data["result"], "judges": [
-            {k: v for k, v in judge.items() if k not in ("disagreements", "by_category")}
+            {k: v for k, v in judge.items() if k not in ("disagreements", "by_category", "threshold_scan")}
             for judge in data["result"].get("judges", [])]}
     return data
 
@@ -85,6 +86,15 @@ def delete_golden_set(golden_set_id: str, ctx: Ctx = Depends(workspace_ctx("owne
     ctx.db.commit()
 
 
+@router.post("/calibration-runs:estimate")
+def estimate_calibration(body: CalibrationCreate, ctx: Ctx = Depends(workspace_ctx())) -> dict[str, Any]:
+    """What a calibration would cost before it starts: model calls (exact) and input tokens (rough). Nothing is run."""
+    try:
+        return trust.estimate_calibration(ctx.db, workspace_id=ctx.ws, golden_set_id=body.golden_set_id, config=body.config)
+    except trust.TrustError as exc:
+        raise fail(409, "CANNOT_START", str(exc)) from exc
+
+
 @router.post("/calibration-runs", status_code=202)
 def start_calibration(body: CalibrationCreate, request: Request, ctx: Ctx = Depends(workspace_ctx("editor"))) -> dict[str, Any]:
     """Let every configured judge label the golden set, and compare it with the human labels."""
@@ -134,6 +144,26 @@ def judges(ctx: Ctx = Depends(workspace_ctx())) -> dict[str, Any]:
     """Every judge that has been calibrated in this workspace, with its newest result."""
     return {"items": list(trust.latest_judge_calibrations(ctx.db, ctx.ws).values()), "defaults": trust.DEFAULTS,
             "variants": trust.VARIANTS}
+
+
+@router.get("/evaluation-runs/{run_id}/labelling-file")
+def labelling_file(run_id: str, ctx: Ctx = Depends(workspace_ctx())) -> Response:
+    """The answers of a run as a CSV with an empty `human_verdict` column, for a person to fill in.
+
+    Filled in (pass / fail / partial), the same file is imported with `POST /golden-sets:import`;
+    rows left empty are skipped. Not available for a holdout run.
+    """
+    run = scoped(ctx, EvaluationRun, run_id)
+    try:
+        text, rows = trust.labelling_file(ctx.db, run)
+    except trust.TrustError as exc:
+        raise fail(409, "NOT_AVAILABLE", str(exc)) from exc
+    audit.record(ctx.db, workspace_id=ctx.ws, user_id=ctx.user.id, action="labelling_file.exported",
+                 subject_type="evaluation_run", subject_id=run.id, detail={"rows": rows})
+    ctx.db.commit()
+    # The byte-order mark makes spreadsheet programs read Arabic and other non-Latin text correctly.
+    return Response(("\ufeff" + text).encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="answers-to-label-{run.id[:8]}.csv"'})
 
 
 @router.get("/evaluation-runs/{run_id}/trust")

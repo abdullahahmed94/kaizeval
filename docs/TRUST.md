@@ -53,7 +53,33 @@ What makes a golden set worth having:
 
 Console: **Trust → Import labelled answers**. API: `POST /golden-sets:import`.
 
+### Starting from nothing
+
+You do not have to build the file by hand. Every evaluation run can hand you its answers with an
+empty `human_verdict` column:
+
+- console: **Evaluation run → Answers to label (CSV)**;
+- API: `GET /evaluation-runs/{id}/labelling-file`;
+- `kaizeval run`: when the project has no `trust.golden`, it writes `kaizeval-labelling.csv` next
+  to the report (and never overwrites one that is already there).
+
+The file carries the question, the agent's answer and the reference the test case had. A person
+writes `pass`, `fail` or `partial` in `human_verdict`, and the same file is imported as a golden
+set. Rows left empty are skipped, so the work can be done in parts. The file opens correctly in
+spreadsheet programs, including Arabic text. A holdout run cannot be exported: its expected
+answers stay sealed.
+
+The person who labels should not see the reviewers' scores first, which is why the file does not
+contain them.
+
 ## 2. Calibration
+
+**What it will cost.** A calibration asks each judge once per answer, plus once per consistency
+variant for a sample: with two judges, 200 answers and the defaults that is 2 × (200 + 3 × 40) =
+640 model calls. `POST /calibration-runs:estimate` (same body as a calibration, nothing is run)
+returns the exact number of calls, a rough number of input tokens, and whether a judge sends the
+answers outside your network. The console shows it before you confirm; `kaizeval run` prints it
+before it starts.
 
 Console: **Trust → Calibrate judges**. API: `POST /calibration-runs`. Both evaluator roles
 (`evaluator_primary`, `evaluator_secondary`) are measured, each with its own instructions, on
@@ -96,6 +122,16 @@ everything agrees with people nine times in ten and catches nothing. That is why
 people rejected are counted separately, and why a golden set without enough of them proves
 nothing about a judge.
 
+**Where the judge draws the line.** A judge can rank answers well and still be stricter or more
+lenient than the people who labelled the set. The scores are already there, so the result also
+shows what the same judgments would say at every pass threshold from 0.30 to 0.90
+(`threshold_scan`): agreement, wrong answers accepted, right answers rejected. When another
+threshold agrees with people clearly better (three points or more) while the judge still rejects
+enough of what people rejected, it is reported as `suggested_threshold`. Calibrate again with
+that `pass_threshold` to measure the judge with it. No suggestion is made when the set has fewer
+than `min_rejected` rejected answers: a lower line always looks better when there is almost
+nothing wrong to let through.
+
 These limits are **defaults, not universal truths**. Pass your own in the calibration request
 (`config`) or under `trust:` in the project file, according to the domain and what a wrong score
 would cost.
@@ -132,6 +168,7 @@ trust:
   # max_false_pass: 0.2
   # max_flip_rate: 0.1
   # consistency_items: 40
+  # pass_threshold: 0.7
   # min_cases: 20
 ```
 

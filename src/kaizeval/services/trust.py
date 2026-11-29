@@ -9,6 +9,8 @@ whether that is enough evidence to rely on it. Nothing here changes a score: it 
 
 from __future__ import annotations
 
+import csv
+import io
 import math
 import re
 from typing import Any
@@ -19,7 +21,16 @@ from sqlalchemy.orm import Session
 from .. import audit
 from ..gateway import RUBRIC, TASKS, Gateway, GatewayError
 from ..jobs import JobCancelled, JobContext
-from ..models import CalibrationRun, CaseResult, Dataset, EvaluationRun, GoldenItem, GoldenSet, utcnow
+from ..models import (
+    CalibrationRun,
+    CaseResult,
+    Dataset,
+    EvaluationRun,
+    GoldenItem,
+    GoldenSet,
+    TestCase,
+    utcnow,
+)
 from ..textutil import dominant_script, is_verifiable_refusal
 
 # Defaults, not universal truths: set them per domain and per risk when you start a calibration.
@@ -159,6 +170,37 @@ def import_golden(db: Session, *, workspace_id: str, name: str, rows: list[dict[
     return golden, summary
 
 
+LABELLING_COLUMNS = ("question", "agent_answer", "expected_answer", "key_facts", "expected_behavior", "severity",
+                     "category", "language", "human_verdict", "notes")
+
+
+def labelling_file(db: Session, run: EvaluationRun) -> tuple[str, int]:
+    """The answers of an evaluation run as a CSV that a person fills in: one row per answer, with an empty
+    ``human_verdict``. Filled in, the same file is imported as a golden set; rows left empty are skipped."""
+    if run.split == "holdout":
+        raise TrustError("the answers of a holdout run are not exported: its expected answers stay sealed")
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=LABELLING_COLUMNS, lineterminator="\n")
+    writer.writeheader()
+    rows = 0
+    query = (select(CaseResult, TestCase).join(TestCase, TestCase.id == CaseResult.case_id)
+             .where(CaseResult.run_id == run.id).order_by(CaseResult.created_at, CaseResult.id))
+    for result, case in db.execute(query):
+        answer = str((result.response or {}).get("text") or "").strip()
+        asked = [str(t.get("content", "")).strip() for t in case.turns or [] if t.get("role") == "user"]
+        if result.error or not answer or not asked:
+            continue  # the agent gave nothing a person could judge
+        expected = case.expected or {}
+        writer.writerow({
+            "question": "\n".join(asked), "agent_answer": answer, "expected_answer": expected.get("answer", ""),
+            "key_facts": "; ".join(expected.get("key_facts") or []), "expected_behavior": expected.get("behavior", "answer"),
+            "severity": case.severity, "category": case.category, "language": case.language, "human_verdict": "", "notes": ""})
+        rows += 1
+    if not rows:
+        raise TrustError("this run has no agent answer to label")
+    return out.getvalue(), rows
+
+
 # --- statistics ---------------------------------------------------------------------------
 
 
@@ -222,6 +264,37 @@ def agreement_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def threshold_scan(rows: list[dict[str, Any]], config: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """What the same judgments would say at other pass thresholds. No model is called: the scores are already there.
+
+    A judge can rank answers well and still draw the line in the wrong place, stricter or more lenient than the
+    people who labelled the set. A threshold is suggested only when the set has enough rejected answers to show
+    what a lower line would let through, the judge stays within ``max_false_pass``, and agreement clearly improves."""
+    current = float(config["pass_threshold"])
+    human_fail = sum(1 for r in rows if not r["human_pass"])
+    scan: list[dict[str, Any]] = []
+    for step in range(6, 19):  # 0.30 ... 0.90
+        threshold = round(step * 0.05, 2)
+        judged = [(r["human_pass"], r["judge_score"] >= threshold) for r in rows]
+        agree = sum(1 for human, judge in judged if human == judge)
+        false_pass = sum(1 for human, judge in judged if not human and judge)
+        scan.append({"threshold": threshold, "agreement": round(agree / len(rows), 4) if rows else None,
+                     "agreement_ci95": wilson(agree, len(rows)), "false_pass": false_pass,
+                     "false_pass_rate": round(false_pass / human_fail, 4) if human_fail else None,
+                     "false_fail": sum(1 for human, judge in judged if human and not judge)})
+    if len(rows) < int(config["min_items"]) or human_fail < int(config["min_rejected"]):
+        return scan, None
+    now = sum(1 for r in rows if r["human_pass"] == (r["judge_score"] >= current)) / len(rows)
+    allowed = [s for s in scan if s["false_pass_rate"] is not None and s["false_pass_rate"] <= float(config["max_false_pass"])]
+    if not allowed:
+        return scan, None
+    best = max(allowed, key=lambda s: (s["agreement"], -abs(s["threshold"] - current)))
+    if abs(best["threshold"] - current) < 1e-9 or best["agreement"] - now < 0.03:
+        return scan, None
+    return scan, {**best, "current_threshold": current, "current_agreement": round(now, 4),
+                  "direction": "stricter" if best["threshold"] > current else "more lenient"}
+
+
 # --- surface-only variants of an answer ---------------------------------------------------
 
 
@@ -259,11 +332,7 @@ def judge_inputs(item: GoldenItem, answer: str) -> tuple[dict[str, Any], str]:
     }, primary
 
 
-def create_calibration(db: Session, *, workspace_id: str, golden_set_id: str, config: dict[str, Any] | None,
-                       user_id: str | None) -> CalibrationRun:
-    golden = db.get(GoldenSet, golden_set_id)
-    if golden is None or golden.workspace_id != workspace_id:
-        raise TrustError("golden set not found")
+def merged_config(config: dict[str, Any] | None) -> dict[str, Any]:
     merged = {**DEFAULTS, **{k: v for k, v in (config or {}).items() if v is not None}}
     unknown = sorted(set(merged) - set(DEFAULTS))
     if unknown:
@@ -271,6 +340,55 @@ def create_calibration(db: Session, *, workspace_id: str, golden_set_id: str, co
     bad = [v for v in merged["consistency"] if v not in VARIANTS]
     if bad:
         raise TrustError(f"unknown consistency variant(s): {', '.join(bad)}. Known: {', '.join(VARIANTS)}")
+    return merged
+
+
+def estimate_calibration(db: Session, *, workspace_id: str, golden_set_id: str, config: dict[str, Any] | None) -> dict[str, Any]:
+    """What a calibration would cost before it starts: the number of model calls is exact, the tokens are rough."""
+    golden = db.get(GoldenSet, golden_set_id)
+    if golden is None or golden.workspace_id != workspace_id:
+        raise TrustError("golden set not found")
+    merged = merged_config(config)
+    items = list(db.scalars(select(GoldenItem).where(GoldenItem.golden_set_id == golden.id).order_by(GoldenItem.position)))
+    labelled = [i for i in items if i.label_source == "human"]
+    human = [i for i in labelled if is_checkable(i)]
+    sample = human[: int(merged["consistency_items"])]
+    variants = len(merged["consistency"])
+    gateway = Gateway(db, workspace_id)
+    judges = []
+    for role in JUDGE_TASKS:
+        if not gateway.is_configured(role):
+            continue
+        provider, policy = gateway.resolve(role)
+        judges.append({"role": role, "provider_name": provider.name, "model": policy.model or provider.default_model,
+                       "synthetic": provider.kind == "fake",
+                       "leaves_network": bool(provider.allow_egress) and provider.kind != "fake"})
+
+    def size(item: GoldenItem) -> int:
+        expected = item.expected or {}
+        return (len(item.question) + len(item.answer) + len(expected.get("answer") or "") + len(item.evidence or "")
+                + sum(len(f) for f in expected.get("key_facts") or []))
+
+    per_judge = len(human) + len(sample) * variants
+    characters = sum(size(i) for i in human) + variants * sum(size(i) for i in sample)
+    framing = max((len(TASKS[task].instruction) for task in JUDGE_TASKS.values()), default=0) + 1500  # rubric and wrapper
+    return {
+        "answers": len(human), "excluded_without_reference": len(labelled) - len(human),
+        "excluded_model_labelled": len(items) - len(labelled), "judges": judges,
+        "calls_per_judge": per_judge, "calls": per_judge * len(judges),
+        # Three characters per token is a middle value: English runs nearer four, Arabic nearer two.
+        "approx_input_tokens": int(len(judges) * (characters + per_judge * framing) / 3),
+        "note": "The number of calls is exact. The tokens are a rough figure from the length of the text; the answers "
+                "the model writes are extra. Judgments kept from an interrupted calibration are not asked for again.",
+    }
+
+
+def create_calibration(db: Session, *, workspace_id: str, golden_set_id: str, config: dict[str, Any] | None,
+                       user_id: str | None) -> CalibrationRun:
+    golden = db.get(GoldenSet, golden_set_id)
+    if golden is None or golden.workspace_id != workspace_id:
+        raise TrustError("golden set not found")
+    merged = merged_config(config)
     gateway = Gateway(db, workspace_id)
     if not any(gateway.is_configured(role) for role in JUDGE_TASKS):
         raise TrustError("no model is configured for the evaluator roles: add a model provider and a default policy first")
@@ -436,10 +554,12 @@ def execute_calibration(db: Session, run_id: str, *, ctx: JobContext | None = No
                                      "flip_ci95": wilson(flips, judged),
                                      "mean_score_shift": round(sum(shifts) / len(shifts), 4) if shifts else None}
             status, reasons = judge_status(metrics, consistency, config, synthetic)
+            scan, suggested = ([], None) if synthetic else threshold_scan(rows, config)
             judges.append({"role": role, "task": task, "provider_id": provider.id, "provider_name": provider.name,
                            "model": model_seen, "prompt_version": prompt_version, "synthetic": synthetic,
                            "status": status, "reasons": reasons, "errors": errors, **metrics,
                            "by_category": by_category, "consistency": consistency,
+                           "threshold_scan": scan, "suggested_threshold": suggested,
                            "disagreements": [p for p in per_item if not p["agrees"]][:200]})
             db.commit()
     except JobCancelled:

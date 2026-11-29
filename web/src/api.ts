@@ -7,6 +7,7 @@ import type {
   AgentConfiguration,
   AuditEvent,
   AuthResult,
+  CalibrationEstimate,
   CalibrationRun,
   Candidate,
   CaseResult,
@@ -271,6 +272,9 @@ export function workspaceApi(ws: string) {
     deleteGoldenSet: (id: string) => request<void>("DELETE", `${w}/golden-sets/${id}`),
     startCalibration: (goldenSetId: string) =>
       request<{ job: Job; calibration_run: CalibrationRun }>("POST", `${w}/calibration-runs`, { body: { golden_set_id: goldenSetId } }),
+    estimateCalibration: (goldenSetId: string) =>
+      request<CalibrationEstimate>("POST", `${w}/calibration-runs:estimate`, { body: { golden_set_id: goldenSetId } }),
+    labellingFile: (runId: string) => request<string>("GET", `${w}/evaluation-runs/${runId}/labelling-file`, { text: true }),
     calibrationRuns: () => request<Page<CalibrationRun>>("GET", `${w}/calibration-runs`, { query: { limit: 100 } }),
     calibrationRun: (id: string) => request<CalibrationRun>("GET", `${w}/calibration-runs/${id}`),
     runTrust: (runId: string) => request<RunTrust>("GET", `${w}/evaluation-runs/${runId}/trust`),

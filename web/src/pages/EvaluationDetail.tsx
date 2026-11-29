@@ -8,7 +8,7 @@ import { ReportButtons } from "../components/ReportButtons";
 import { UsageBoxes } from "../components/UsageBoxes";
 import {
   Badge, Card, ConfirmDialog, CountList, Empty, ErrorNote, Field, Loading, Notice, PageHeader, Pager, ScoreCell, Stat,
-  StatusBadge, SyntheticBadge, SyntheticBanner, TableWrap, Tabs, When,
+  saveTextFile, StatusBadge, SyntheticBadge, SyntheticBanner, TableWrap, Tabs, When,
 } from "../components/ui";
 import { formatCost, formatMs, formatPercent, humanize } from "../format";
 import { useAction, useLoad, useNames } from "../hooks";
@@ -28,11 +28,25 @@ const DECISION_TONE: Record<string, "ok" | "warn" | "bad"> = {
 
 function TrustPanel({ runId }: { runId: string }) {
   const { api } = useSession();
+  const exporting = useAction();
+  // The byte-order mark is dropped when the browser reads the response; spreadsheet programs need it for non-Latin text.
+  const exportAnswers = () => void exporting.run(async () => {
+    saveTextFile(`answers-to-label-${runId.slice(0, 8)}.csv`, "\ufeff" + (await api.labellingFile(runId)), "text/csv");
+  });
   const trust = useLoad(() => api.runTrust(runId), [api, runId]);
   if (!trust.data) return <ErrorNote error={trust.error} />;
   const data = trust.data;
   return (
-    <Card title="How far to trust this result" actions={<Link className="btn btn-small" to="/trust">Calibrate judges</Link>}>
+    <Card title="How far to trust this result" actions={
+      <span className="button-row">
+        <button type="button" className="btn btn-small" disabled={exporting.busy} onClick={exportAnswers}
+          title="This run's answers with an empty human_verdict column. Filled in, the file is imported on the Trust page.">
+          Answers to label (CSV)
+        </button>
+        <Link className="btn btn-small" to="/trust">Calibrate judges</Link>
+      </span>
+    }>
+      <ErrorNote error={exporting.error} />
       <p>
         <Badge tone={DECISION_TONE[data.decision] ?? "warn"}>{humanize(data.decision)}</Badge>{" "}
         <span className="muted">based on {data.basis}, {data.scored_cases} scored case(s)</span>

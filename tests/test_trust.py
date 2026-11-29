@@ -288,6 +288,88 @@ def test_an_interrupted_calibration_continues_instead_of_starting_again(judged, 
     assert len(mock_model.requests) - before == 110
 
 
+def test_the_cost_of_a_calibration_is_known_before_it_starts(judged, mock_model):
+    mock_model.judge = honest
+    bare = [{"question": f"Open {i}?", "agent_answer": f"RIGHT {i}.", "human_verdict": "pass"} for i in range(5)]
+    golden = upload(judged, rows(30, 10) + bare)["golden_set"]
+    before = len(mock_model.requests)
+    body = {"golden_set_id": golden["id"], "config": {"consistency_items": 5}}
+    cost = judged.post("/ws/calibration-runs:estimate", json=body)
+    assert len(mock_model.requests) == before                              # an estimate asks no model anything
+    assert cost["answers"] == 40 and cost["excluded_without_reference"] == 5
+    assert cost["calls_per_judge"] == 40 + 3 * 5 and cost["calls"] == 110 and cost["approx_input_tokens"] > 0
+    assert [(j["role"], j["model"], j["leaves_network"]) for j in cost["judges"]] == [
+        ("evaluator_primary", "judge-model", False), ("evaluator_secondary", "judge-model", False)]
+    assert calibrate(judged, golden["id"], consistency_items=5)["result"]["usage"]["calls"] == cost["calls"]
+    assert judged.get("/ws/calibration-runs")["total"] == 1                # the estimate did not create a run
+    judged.post("/ws/calibration-runs:estimate", expect=409, json={"golden_set_id": golden["id"], "config": {"min_itmes": 5}})
+    add_member(judged, "viewer").post("/ws/calibration-runs:estimate", json=body)   # reading a cost needs no write access
+
+
+def test_a_judge_that_draws_the_line_elsewhere_gets_a_suggested_threshold(judged, mock_model):
+    def grudging(inputs: dict[str, Any]) -> dict[str, Any]:
+        # it tells right from wrong, but never gives a right answer more than 0.6
+        good = "RIGHT" in inputs["response"]
+        return {"scores": {d: 0.6 if good else 0.1 for d in inputs["dimensions"]}, "verdict": "fail", "confidence": 0.9,
+                "rationale": "never fully satisfied"}
+
+    mock_model.judge = grudging
+    golden = upload(judged, rows(30, 10))["golden_set"]
+    run = calibrate(judged, golden["id"], consistency=[])
+    judge = run["result"]["judges"][0]
+    assert judge["agreement"] == 0.25 and judge["false_fail"] == 30 and judge["status"] == "unreliable"
+    better = judge["suggested_threshold"]
+    assert better["threshold"] == 0.6 and better["direction"] == "more lenient"       # the nearest threshold that fits
+    assert better["agreement"] == 1.0 and better["false_pass"] == 0 and better["current_agreement"] == 0.25
+    scan = {point["threshold"]: point for point in judge["threshold_scan"]}
+    assert len(scan) == 13 and scan[0.7]["agreement"] == 0.25 and scan[0.3]["false_pass"] == 0
+    assert "threshold_scan" not in judged.get("/ws/calibration-runs")["items"][0]["result"]["judges"][0]
+    # measured with that threshold the judge is as good as it looked, and nothing more is suggested
+    again = calibrate(judged, golden["id"], consistency=[], pass_threshold=0.6)["result"]["judges"][0]
+    assert again["status"] == "calibrated" and again["suggested_threshold"] is None
+    # with almost nothing wrong in the set, a lower line always looks better: no suggestion is made
+    few = upload(judged, rows(40, 4), "few")["golden_set"]
+    judge = calibrate(judged, few["id"], consistency=[])["result"]["judges"][0]
+    assert judge["suggested_threshold"] is None and len(judge["threshold_scan"]) == 13
+    # a judge that accepts everything cannot be rescued by moving the line it never uses
+    mock_model.judge = lenient
+    judge = calibrate(judged, golden["id"], consistency=[])["result"]["judges"][0]
+    assert judge["suggested_threshold"] is None
+
+
+def test_the_answers_of_a_run_become_a_file_to_label(client, sample_agent):
+    s = new_user(client)
+    setup_fake_model(s)
+    agent_id = setup_sample_agent(s, sample_agent)
+    upload_kb(s)
+    dataset_id = generate_dataset(s, agent_id, n_cases=20, holdout_fraction=0.3)
+    run = run_eval(s, agent_id, dataset_id)
+    raw = s.client.get(f"/api/v1/workspaces/{s.ws}/evaluation-runs/{run['id']}/labelling-file",
+                       headers={"Authorization": f"Bearer {s.token}"})
+    assert raw.status_code == 200 and raw.headers["content-type"].startswith("text/csv")
+    assert raw.content.startswith(b"\xef\xbb\xbf") and "answers-to-label" in raw.headers["content-disposition"]
+    table = list(csv.DictReader(io.StringIO(raw.content.decode("utf-8-sig"))))
+    assert table and tuple(table[0]) == trust.LABELLING_COLUMNS
+    assert all(row["question"] and row["agent_answer"] and row["human_verdict"] == "" for row in table)
+    assert any(row["expected_answer"] or row["key_facts"] for row in table)
+    assert not any("score" in column or "judge" in column for column in table[0])     # the labeller is not shown the reviewers' opinion
+    # a person fills in part of it; the same file is the golden set, and the rest is skipped
+    for row, verdict in zip(table, ("pass", "fail", "partial"), strict=False):
+        row["human_verdict"] = verdict
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=trust.LABELLING_COLUMNS)
+    writer.writeheader()
+    writer.writerows(table)
+    created = s.post("/ws/golden-sets:import", files={"file": ("labelled.csv", ("\ufeff" + out.getvalue()).encode("utf-8"), "text/csv")})
+    assert created["import"]["imported"] == 3 and created["import"]["human_pass"] == 1 and created["import"]["human_fail"] == 2
+    assert created["import"]["skipped"] == {"no readable human_verdict or human_score": len(table) - 3}
+    assert "labelling_file.exported" in [e["action"] for e in s.get("/ws/audit")["items"]]
+    # a holdout stays sealed
+    sealed = run_eval(s, agent_id, dataset_id, split="holdout")
+    assert s.get(f"/ws/evaluation-runs/{sealed['id']}/labelling-file", expect=409)["error"]["code"] == "NOT_AVAILABLE"
+    new_user(client).get(f"/workspaces/{s.ws}/evaluation-runs/{run['id']}/labelling-file", expect=404)
+
+
 # --- what a run is worth ------------------------------------------------------------------
 
 
@@ -368,6 +450,8 @@ def test_project_file_calibrates_once_and_reports_the_decision(tmp_path, client,
     lines: list[str] = []
     result = run_project(path, url=live_server, log=lines.append)
     assert any("reviewer evaluator_primary" in line and "of 40 labelled answer(s)" in line for line in lines), lines
+    assert any("checking the reviewers against 40 labelled answer(s): up to 320 model call(s)" in line for line in lines), lines
+    assert not (tmp_path / "kaizeval-labelling.csv").exists()            # there is a golden set already
     # the fake provider is not a real evaluator, whatever it scores
     assert result["trust"]["decision"] in ("INSUFFICIENT_EVIDENCE", "FAIL")
     assert any("fake provider" in reason or "SYNTHETIC" in reason for reason in result["trust"]["reasons"])
@@ -376,7 +460,18 @@ def test_project_file_calibrates_once_and_reports_the_decision(tmp_path, client,
     first = state["calibration"]["id"]
     run_project(path, url=live_server, log=lines.append)   # unchanged file and settings: no second calibration
     assert json.loads((tmp_path / ".kaizeval" / "project-state.json").read_text(encoding="utf-8"))["calibration"]["id"] == first
-    config["trust"]["golden"] = "missing.csv"
+    # without labelled answers the run hands over its own answers to be judged, and never overwrites that file
+    config["trust"] = {"min_cases": 4}
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    result = run_project(path, url=live_server, log=lines.append)
+    labelling = tmp_path / "kaizeval-labelling.csv"
+    assert labelling.read_bytes().startswith(b"\xef\xbb\xbf") and b"human_verdict" in labelling.read_bytes()
+    assert any("kaizeval-labelling.csv holds this run's answers" in note for note in result["notes"])
+    labelling.write_text("my labels", encoding="utf-8")
+    result = run_project(path, url=live_server, log=lines.append)
+    assert labelling.read_text(encoding="utf-8") == "my labels"
+    assert any("left as it is" in note for note in result["notes"])
+    config["trust"] = {"golden": "missing.csv"}
     path.write_text(yaml.safe_dump(config), encoding="utf-8")
     with pytest.raises(ProjectError) as err:
         run_project(path, url=live_server, log=lines.append)

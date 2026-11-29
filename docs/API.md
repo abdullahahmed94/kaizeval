@@ -152,6 +152,7 @@ The table below is generated from the application (`python scripts/gen_api_refer
 | `GET` | `/workspaces/{ws}/golden-sets/{golden_set_id}` | viewer | Get golden set |
 | `GET` | `/workspaces/{ws}/golden-sets/{golden_set_id}/items` | viewer | Golden items |
 | `DELETE` | `/workspaces/{ws}/golden-sets/{golden_set_id}` | owner | Delete golden set |
+| `POST` | `/workspaces/{ws}/calibration-runs:estimate` | viewer | What a calibration would cost before it starts: model calls (exact) and input tokens (rough). Nothing is run |
 | `POST` | `/workspaces/{ws}/calibration-runs` | editor | Let every configured judge label the golden set, and compare it with the human labels |
 | `GET` | `/workspaces/{ws}/calibration-runs` | viewer | List calibrations |
 | `GET` | `/workspaces/{ws}/calibration-runs/{run_id}` | viewer | Get calibration |
@@ -171,6 +172,7 @@ The table below is generated from the application (`python scripts/gen_api_refer
 | `GET` | `/workspaces/{ws}/recommendations` | viewer | List recommendations |
 | `PATCH` | `/workspaces/{ws}/recommendations/{recommendation_id}` | reviewer | Set recommendation state |
 | `POST` | `/workspaces/{ws}/runs/{run_id}/cancel` | editor | Cancel a queued or running evaluation or optimization run |
+| `GET` | `/workspaces/{ws}/evaluation-runs/{run_id}/labelling-file` | viewer | The answers of a run as a CSV with an empty `human_verdict` column, for a person to fill in |
 | `GET` | `/workspaces/{ws}/evaluation-runs/{run_id}/trust` | viewer | PASS, REVIEW_REQUIRED, FAIL or INSUFFICIENT_EVIDENCE for one run, with the reasons |
 
 ### Optimization, candidates and release

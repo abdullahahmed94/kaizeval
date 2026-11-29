@@ -26,6 +26,13 @@ All notable changes to this project are documented here. The format follows
     `kaizeval run`. A critical failure is never outweighed by the overall score, and a
     model-reviewed run is `INSUFFICIENT EVIDENCE` until its judges are calibrated.
   - `trust:` in the project file.
+  - A labelling file for every evaluation run: its answers with an empty `human_verdict` column
+    (`GET /evaluation-runs/{id}/labelling-file`, console, and `kaizeval-labelling.csv` from
+    `kaizeval run`). Filled in, it is imported as a golden set.
+  - The cost of a calibration before it starts (`POST /calibration-runs:estimate`): model calls,
+    rough input tokens, and whether the answers leave your network.
+  - Where the judge draws the line: the same judgments at every pass threshold, and a suggested
+    threshold when another one agrees with people clearly better.
 
 ### Changed
 - Waiting for a job (`kaizeval run`, the CLI) no longer stops after one hour of total duration; it

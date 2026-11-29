@@ -8,7 +8,7 @@ import {
 } from "../components/ui";
 import { formatPercent, humanize } from "../format";
 import { useAction, useLoad } from "../hooks";
-import type { CalibrationRun, GoldenImportResult, GoldenSet, JudgeCalibration } from "../types";
+import type { CalibrationEstimate, CalibrationRun, GoldenImportResult, GoldenSet, JudgeCalibration } from "../types";
 
 export const JUDGE_TONE: Record<string, "ok" | "warn" | "bad" | "neutral"> = {
   calibrated: "ok", unreliable: "bad", insufficient_evidence: "warn", not_calibrated: "neutral",
@@ -81,6 +81,9 @@ function ImportGolden({ onImported }: { onImported: () => void }) {
 
 function JudgeCard({ judge }: { judge: JudgeCalibration }) {
   const [open, setOpen] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
+  const scan = judge.threshold_scan ?? [];
+  const better = judge.suggested_threshold;
   const variants = Object.entries(judge.consistency ?? {});
   const disagreements = judge.disagreements ?? [];
   return (
@@ -121,6 +124,40 @@ function JudgeCard({ judge }: { judge: JudgeCalibration }) {
             </tbody>
           </table>
         </TableWrap>
+      )}
+      {better && (
+        <Notice tone="info" title={`It draws the line in a different place than people (${better.direction} would fit better)`}>
+          With a pass threshold of {better.threshold.toFixed(2)} instead of {better.current_threshold.toFixed(2)}, the same
+          judgments agree with people on {formatPercent(better.agreement)} instead of {formatPercent(better.current_agreement)},
+          accepting {better.false_pass} of the {judge.human_fail} answers people rejected. Calibrate again with that
+          threshold to measure the judge with it.
+        </Notice>
+      )}
+      {scan.length > 0 && (
+        <>
+          <button type="button" className="btn btn-small" aria-expanded={scanOpen} onClick={() => setScanOpen(!scanOpen)}>
+            {scanOpen ? "Hide" : "Show"} the same judgments at other pass thresholds
+          </button>
+          {scanOpen && (
+            <TableWrap>
+              <table className="data">
+                <thead>
+                  <tr><th>Pass threshold</th><th>Agrees with people</th><th>Accepted what people rejected</th><th>Rejected what people accepted</th></tr>
+                </thead>
+                <tbody>
+                  {scan.map((point) => (
+                    <tr key={point.threshold}>
+                      <td className="num">{point.threshold.toFixed(2)}</td>
+                      <td className="num">{formatPercent(point.agreement)}</td>
+                      <td className="num">{point.false_pass} of {judge.human_fail}</td>
+                      <td className="num">{point.false_fail} of {judge.human_pass}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableWrap>
+          )}
+        </>
       )}
       {disagreements.length > 0 && (
         <>
@@ -190,13 +227,20 @@ export function TrustPage() {
   const remove = useAction();
   const [open, setOpen] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<GoldenSet | null>(null);
+  const [asking, setAsking] = useState<{ golden: GoldenSet; cost: CalibrationEstimate } | null>(null);
 
   const reloadAll = () => { sets.reload(); runs.reload(); };
+  // The cost is shown first: a calibration is hundreds of model calls, and they may go to a paid provider.
+  const askToCalibrate = (golden: GoldenSet) => void start.run(async () => {
+    setAsking({ golden, cost: await api.estimateCalibration(golden.id) });
+  });
   const calibrate = (golden: GoldenSet) => void start.run(async () => {
     const started = await api.startCalibration(golden.id);
+    setAsking(null);
     setOpen(started.calibration_run.id);
     runs.reload();
   });
+  const outside = asking ? [...new Set(asking.cost.judges.filter((j) => j.leaves_network).map((j) => j.provider_name))] : [];
   const latest = (goldenId: string) => runs.data?.items.find((run) => run.golden_set_id === goldenId);
 
   return (
@@ -246,7 +290,7 @@ export function TrustPage() {
                               </button>
                             )}
                             {can("editor") && (
-                              <button type="button" className="btn" disabled={start.busy} onClick={() => calibrate(golden)}>
+                              <button type="button" className="btn" disabled={start.busy} onClick={() => askToCalibrate(golden)}>
                                 {run ? "Calibrate again" : "Calibrate judges"}
                               </button>
                             )}
@@ -277,6 +321,27 @@ export function TrustPage() {
           <li>The limits are defaults, not universal truths. A calibration holds for material that resembles the golden set: same domain, language and kind of mistakes.</li>
         </ul>
       </Card>
+      <ConfirmDialog open={asking !== null} title="Calibrate the judges on this golden set?" confirmLabel="Calibrate"
+        busy={start.busy} onCancel={() => setAsking(null)} onConfirm={() => { if (asking) calibrate(asking.golden); }}>
+        {asking && (
+          <>
+            <p>
+              {asking.cost.judges.length} judge(s) will label {asking.cost.answers} answer(s):{" "}
+              <strong>up to {asking.cost.calls} model calls</strong>, roughly{" "}
+              {asking.cost.approx_input_tokens >= 1_000_000
+                ? `${(asking.cost.approx_input_tokens / 1_000_000).toFixed(1)} million`
+                : `${Math.max(1, Math.round(asking.cost.approx_input_tokens / 1000))} thousand`} input tokens.
+            </p>
+            {outside.length > 0 && (
+              <p><strong>The answers will be sent to {outside.join(", ")}</strong>, which may be outside your network and may charge for the calls.</p>
+            )}
+            {asking.cost.excluded_without_reference > 0 && (
+              <p>{asking.cost.excluded_without_reference} answer(s) have no reference to check against and are left out.</p>
+            )}
+            <p className="muted small">{asking.cost.note}</p>
+          </>
+        )}
+      </ConfirmDialog>
       <ConfirmDialog open={deleting !== null} title="Delete this golden set?" confirmLabel="Delete" danger busy={remove.busy}
         onCancel={() => setDeleting(null)}
         onConfirm={() => void remove.run(async () => {

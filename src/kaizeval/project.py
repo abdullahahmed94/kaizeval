@@ -29,6 +29,14 @@ from .client import Api, ApiError
 
 CONFIG_NAME = "kaizeval.yaml"
 STATE_DIR = ".kaizeval"
+LABELLING_FILE = "kaizeval-labelling.csv"
+
+
+def _round_tokens(tokens: int) -> str:
+    """A rough figure is shown as one: 1,240,000 would claim a precision the estimate does not have."""
+    if tokens >= 1_000_000:
+        return f"{tokens / 1_000_000:.1f} million"
+    return f"{max(1, round(tokens / 1000))} thousand"
 
 TEMPLATE = """\
 # Kaizeval project file. Run `kaizeval run` in this folder.
@@ -99,6 +107,9 @@ evaluation:
 #   min_agreement: 0.7     # required lower bound of the 95% interval of agreement with people
 #   min_rejected: 10       # answers people rejected that the file must contain
 #   max_false_pass: 0.2    # tolerated share of those that a reviewer accepts
+#   pass_threshold: 0.7    # the reviewer score from which an answer counts as accepted
+# No labelled answers yet? `kaizeval run` writes kaizeval-labelling.csv: the agent's answers with an
+# empty human_verdict column. Fill it in (pass / fail / partial) and point `golden` at it.
 
 # --- 6. Automatic improvement (only for agents with candidate_protocol: true) --------------
 # The loop stops when the target is reached, or when three cycles in a row leave the score
@@ -120,7 +131,7 @@ DEFAULTS: dict[str, Any] = {
     "optimize": {"enabled": False, "max_rounds": None, "stagnation_rounds": 3},
     "trust": {"golden": None, "min_items": None, "min_rejected": None, "min_agreement": None, "max_false_pass": None,
               "max_flip_rate": None, "consistency_items": None,
-              "min_cases": None},
+              "pass_threshold": None, "min_cases": None},
 }
 
 MODEL_KEYS = {"kind", "base_url", "model", "allow_public", "api_key_env", "params", "max_tokens", "temperature", "timeout_s",
@@ -521,7 +532,7 @@ def _run(engine: Engine, config: dict[str, Any], root: Path, *, holdout: bool, r
         if not golden_path.is_file():
             raise ProjectError(f"trust.golden: {golden_path} does not exist")
         settings = {k: trust_cfg[k] for k in ("min_items", "min_rejected", "min_agreement", "max_false_pass", "max_flip_rate",
-                                              "consistency_items")
+                                              "consistency_items", "pass_threshold")
                     if trust_cfg.get(k) is not None}
         fingerprint = _fingerprint({"file": hashlib.sha256(golden_path.read_bytes()).hexdigest(), "settings": settings,
                                     "model": config["model"]})
@@ -533,8 +544,13 @@ def _run(engine: Engine, config: dict[str, Any], root: Path, *, holdout: bool, r
                                     files={"file": (golden_path.name, golden_path.read_bytes())}, data={"name": golden_path.stem})
                 state["golden"] = {"id": imported["golden_set"]["id"], "file": file_hash}
                 engine.save()
-            started_cal = api.call("POST", f"{base}/calibration-runs", json={
-                "golden_set_id": state["golden"]["id"], "config": settings})
+            request = {"golden_set_id": state["golden"]["id"], "config": settings}
+            cost = api.call("POST", f"{base}/calibration-runs:estimate", json=request)
+            outside = sorted({j["provider_name"] for j in cost["judges"] if j["leaves_network"]})
+            log(f"      checking the reviewers against {cost['answers']} labelled answer(s): up to {cost['calls']} model call(s), "
+                f"roughly {_round_tokens(cost['approx_input_tokens'])} input tokens"
+                + (f", sent to {', '.join(outside)}" if outside else ""))
+            started_cal = api.call("POST", f"{base}/calibration-runs", json=request)
             api.wait_job(ws, started_cal["job"])
             state["calibration"] = {"id": started_cal["calibration_run"]["id"], "fingerprint": fingerprint}
         calibration = api.call("GET", f"{base}/calibration-runs/{state['calibration']['id']}")
@@ -543,12 +559,33 @@ def _run(engine: Engine, config: dict[str, Any], root: Path, *, holdout: bool, r
             log(f"      reviewer {judge['role']} ({judge['model']}): {judge['status'].replace('_', ' ')}, agrees with people on "
                 f"{agreement} of {judge['items']} labelled answer(s), accepted {judge.get('false_pass', 0)} of the "
                 f"{judge.get('human_fail', 0)} that people rejected")
+            better = judge.get("suggested_threshold")
+            if better:
+                log(f"        it draws the line in a different place than people: with trust.pass_threshold "
+                    f"{better['threshold']:g} ({better['direction']}) it would agree on {better['agreement']:.0%} instead of "
+                    f"{better['current_agreement']:.0%}, accepting {better['false_pass']} of the rejected answers")
         left_out = ((calibration.get("result") or {}).get("excluded_without_reference") or {})
         if left_out.get("items"):
             log(f"      {left_out['items']} labelled answer(s) have no reference to check against and were left out "
                 f"(people rejected {left_out['human_fail']} of them)")
     elif trust_cfg.get("golden"):
         notes.append("trust.golden was not used: there are no model reviewers to calibrate (evaluation.reviewers is 0).")
+    elif reviewers:
+        # Nothing to measure the reviewers with yet: hand the person the answers to judge. A file that is
+        # already there may hold their work, so it is never overwritten.
+        labelling_path = root / LABELLING_FILE
+        if labelling_path.exists():
+            notes.append(f"To check the reviewers against people: fill in human_verdict in {LABELLING_FILE} "
+                         f"and set trust.golden to it. (The file was left as it is; delete it to get this run's answers.)")
+        else:
+            try:
+                answers = api.call("GET", f"{base}/evaluation-runs/{run['id']}/labelling-file", raw=True)
+            except ApiError:
+                answers = ""  # nothing a person could label; the decision already says the reviewers are not calibrated
+            if answers:
+                labelling_path.write_bytes(answers.encode("utf-8"))
+                notes.append(f"To check the reviewers against people: {LABELLING_FILE} holds this run's answers. Fill in "
+                             "human_verdict (pass / fail / partial) and set trust.golden to it.")
     trust_params = {"target": target, **({"min_cases": int(trust_cfg["min_cases"])} if trust_cfg.get("min_cases") is not None else {})}
     trust = api.call("GET", f"{base}/evaluation-runs/{run['id']}/trust", params=trust_params)
     log(f"      evidence: {trust['decision'].replace('_', ' ')}")
