@@ -275,9 +275,11 @@ export function TrustPage() {
                               <>
                                 <StatusBadge status={run.status} />{" "}
                                 {run.result?.judges.map((judge) => (
-                                  <Badge key={judge.role} tone={JUDGE_TONE[judge.status] ?? "neutral"} title={humanize(judge.role)}>
-                                    {humanize(judge.status)}
-                                  </Badge>
+                                  <Fragment key={judge.role}>
+                                    <Badge tone={JUDGE_TONE[judge.status] ?? "neutral"} title={humanize(judge.role)}>
+                                      {humanize(judge.status)}
+                                    </Badge>{" "}
+                                  </Fragment>
                                 ))}
                               </>
                             ) : <span className="muted">never</span>}
