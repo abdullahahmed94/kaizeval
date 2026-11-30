@@ -611,9 +611,58 @@ def latest_judge_calibrations(db: Session, workspace_id: str) -> dict[tuple[str,
             key = (judge["role"], judge["model"], judge["prompt_version"])
             found.setdefault(key, {**{k: judge.get(k) for k in (
                 "role", "model", "prompt_version", "status", "reasons", "items", "agreement", "agreement_ci95",
-                "false_pass_rate", "critical_missed", "synthetic")}, "calibration_run_id": run.id,
+                "false_pass_rate", "critical_missed", "synthetic", "suggested_threshold")}, "calibration_run_id": run.id,
                 "golden_set_id": run.golden_set_id, "calibrated_at": run.finished_at.isoformat() if run.finished_at else None})
     return found
+
+
+def plain_words(decision: str, reasons: list[str], judges: list[dict[str, Any]], *, scored: int, passed: int, critical: int,
+                needs_review: int, min_cases: int, synthetic: bool, completed: bool, below_target: bool) -> tuple[str, str]:
+    """The decision for someone who reads nothing else: what happened and whether to believe it (two sentences),
+    and the one thing to do next. The reasons and the tables stay available for whoever wants the detail."""
+    what = (f"The agent answered {passed} of {scored} questions acceptably ({passed / scored:.0%})." if scored
+            else "No answer could be scored in this run.")
+    by_status: dict[str, list[dict[str, Any]]] = {}
+    for judge in judges:
+        by_status.setdefault(judge["status"], []).append(judge)
+    need = f"at least {DEFAULTS['min_items']} of this run's answers, {DEFAULTS['min_rejected']} or more of them wrong ones"
+    if critical:
+        return (f"{what} It does not pass: {critical} critical question(s) got a wrong answer, and no overall score makes up for that.",
+                f"Read the {critical} critical case(s) that failed, fix the agent, and run the evaluation again.")
+    if not completed:
+        return f"{what} The run did not finish, so this is not a result yet.", "Run the evaluation again and let it finish."
+    if scored < min_cases:
+        return (f"{what} That is too few to decide anything: {min_cases} scored questions are needed.",
+                f"Add test questions until at least {min_cases} can be scored, then run the evaluation again.")
+    if synthetic:
+        return (f"{what} This figure is not real: the built-in fake model produced it, to show how the tool works.",
+                "Connect a real model for the reviewers, then run the evaluation again.")
+    if by_status.get("not_calibrated"):
+        return (f"{what} This figure is not confirmed yet: the model reviewer that produced it has never been checked against a person.",
+                f"Have a person judge {need}: download \"Answers to label\" from this run, fill in the verdicts, "
+                "import the file as a golden set and calibrate the judges.")
+    if by_status.get("insufficient_evidence"):
+        return (f"{what} This figure is not confirmed yet: the answers people have judged are too few to tell whether the "
+                "model reviewer can be relied on.",
+                f"Add judged answers to the golden set ({'; '.join(by_status['insufficient_evidence'][0]['reasons'])}), "
+                "then calibrate the judges again.")
+    if by_status.get("unreliable"):
+        better = next((j["suggested_threshold"] for j in by_status["unreliable"] if j.get("suggested_threshold")), None)
+        return (f"{what} A person should check it before it is relied on: compared with people, the model reviewer makes too many mistakes.",
+                "Have a person review this run's failed and borderline answers. "
+                + (f"The reviewer also fits people better with a pass threshold of {better['threshold']:g}: calibrate again with it, "
+                   "or try a different model as the reviewer." if better else "To avoid that next time, try a different model as the reviewer."))
+    if below_target:
+        return (f"{what} The reviewers have been checked against people, so the figure can be relied on, and it is below your target.",
+                "Apply the recommendations to the agent and run the evaluation again.")
+    if needs_review:
+        return (f"{what} The figure can be relied on overall, but {needs_review} answer(s) need a person's eye.",
+                f"Review the {needs_review} case(s) marked for human review.")
+    if decision == "PASS":
+        return (f"{what} " + ("The reviewers have been checked against people, so the figure can be relied on." if judges
+                              else "Only fixed rules were used, no model reviewer, so the figure does not depend on one."),
+                "Nothing is required. Before a release, run the sealed holdout once as the final independent check.")
+    return f"{what} {reasons[0] if reasons else ''}".strip(), "Read the reasons below and act on the first one."
 
 
 def run_trust(db: Session, run: EvaluationRun, *, target: float | None = None, min_cases: int | None = None) -> dict[str, Any]:
@@ -671,6 +720,12 @@ def run_trust(db: Session, run: EvaluationRun, *, target: float | None = None, m
         decision, reasons = "PASS", ["no critical failure, enough scored cases, and every judge used is calibrated "
                                      "against human labels" if judges else
                                      "no critical failure and enough scored cases; only deterministic checks were used"]
-    return {"decision": decision, "reasons": reasons, "judges": judges, "scored_cases": len(scored), "min_cases": min_cases,
+    passed = sum(1 for r in scored if r.verdict == "pass")
+    headline, next_step = plain_words(
+        decision, reasons, judges, scored=len(scored), passed=passed, critical=critical, needs_review=needs_review,
+        min_cases=min_cases, synthetic=run.synthetic, completed=run.status == "completed",
+        below_target=bool(target is not None and summary.get("overall") is not None and summary["overall"] < target - 1e-9))
+    return {"decision": decision, "headline": headline, "next_step": next_step,
+            "reasons": reasons, "judges": judges, "scored_cases": len(scored), "min_cases": min_cases,
             "critical_failures": critical, "needs_human_review": needs_review, "target": target,
             "overall": summary.get("overall"), "basis": "model judges" if judges else "deterministic checks"}

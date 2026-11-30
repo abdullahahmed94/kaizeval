@@ -173,6 +173,8 @@ def to_markdown(report: dict[str, Any]) -> str:
         lines.append("")
 
     if report["type"] == "evaluation":
+        if (report.get("trust") or {}).get("headline"):
+            lines += ["## In short", "", report["trust"]["headline"], "", f"**Next step:** {report['trust']['next_step']}", ""]
         table(report.get("result"), f"Result ({report.get('split')} set)")
         if report.get("recommendations"):
             lines += ["## Recommendations", ""]

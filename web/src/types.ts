@@ -925,6 +925,10 @@ export interface CalibrationRun {
 
 export interface RunTrust {
   decision: "PASS" | "REVIEW_REQUIRED" | "FAIL" | "INSUFFICIENT_EVIDENCE";
+  /** What happened and whether to believe it, in two plain sentences. */
+  headline: string;
+  /** The one thing to do next. */
+  next_step: string;
   reasons: string[];
   basis: string;
   scored_cases: number;

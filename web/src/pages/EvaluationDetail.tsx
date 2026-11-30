@@ -51,9 +51,14 @@ function TrustPanel({ runId }: { runId: string }) {
         <Badge tone={DECISION_TONE[data.decision] ?? "warn"}>{humanize(data.decision)}</Badge>{" "}
         <span className="muted">based on {data.basis}, {data.scored_cases} scored case(s)</span>
       </p>
-      <ul className="caveats">
-        {data.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
-      </ul>
+      <p className="lead">{data.headline}</p>
+      <Notice tone={data.decision === "PASS" ? "ok" : "info"} title="Next step">{data.next_step}</Notice>
+      <details>
+        <summary>Why, in detail</summary>
+        <ul className="caveats">
+          {data.reasons.map((reason, index) => <li key={index}>{reason}</li>)}
+        </ul>
+      </details>
       {data.judges.length > 0 && (
         <TableWrap>
           <table className="data">

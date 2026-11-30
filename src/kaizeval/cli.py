@@ -214,15 +214,33 @@ def cmd_ci(args: argparse.Namespace) -> int:
 
 
 def cmd_init(args: argparse.Namespace) -> int:
-    from .project import ProjectError, write_template
+    from .project import CONFIG_NAME, QUESTIONS, ProjectError, write_short, write_template
 
+    directory = Path(args.directory)
+    answers = {"agent": args.agent, "source": args.source, "model": args.model}
+    asked = sys.stdin.isatty() and not args.full and not any(answers.values())
     try:
-        path = write_template(Path(args.directory), force=args.force)
+        if (directory / CONFIG_NAME).exists() and not args.force:
+            raise ProjectError(f"{directory / CONFIG_NAME} already exists (use --force to overwrite it)")
+        if asked:
+            # Three questions are enough for a first run. Enter keeps the suggestion in brackets.
+            print("Three questions, then the file is written. Press Enter to keep the suggestion in [brackets].\n")
+            for key, question, suggestion in QUESTIONS:
+                answers[key] = input(f"{question}\n  [{suggestion}] > ").strip() or suggestion
+        if asked or any(answers.values()):
+            if not answers["agent"]:
+                raise ProjectError("--agent is required with --source or --model: the URL your agent answers on")
+            path = write_short(directory, agent=answers["agent"], source=answers["source"] or "", model=answers["model"] or "",
+                               force=args.force)
+            print(f"created {path}\n\nNext:\n  kaizeval run\n")
+        else:
+            path = write_template(directory, force=args.force)
+            print(f"created {path}\n\nNext:\n  1. edit it: point `agent.url` at your agent and `model` at your model\n"
+                  "  2. kaizeval run\n")
     except ProjectError as exc:
         print(f"kaizeval init: {exc}", file=sys.stderr)
         return EXIT_ERROR
-    print(f"created {path}\n\nNext:\n  1. edit it: point `agent.url` at your agent and `model` at your model\n"
-          "  2. kaizeval run\n\nTip: add `.kaizeval/` to your .gitignore (it holds local state and a local login).")
+    print("Tip: add `.kaizeval/` to your .gitignore (it holds local state and a local login).")
     return EXIT_OK
 
 
@@ -344,6 +362,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("init", help="create a kaizeval.yaml project file in this folder")
     p.add_argument("directory", nargs="?", default=".")
     p.add_argument("--force", action="store_true", help="overwrite an existing file")
+    p.add_argument("--full", action="store_true", help="write every setting with comments instead of asking three questions")
+    p.add_argument("--agent", help="the URL your agent answers on (skips the question)")
+    p.add_argument("--source", help="a folder of the agent's documents, or a .csv/.jsonl file of your own questions")
+    p.add_argument("--model", help="a local Ollama model that reviews the answers, or 'none'")
     p.set_defaults(fn=cmd_init)
 
     p = sub.add_parser("run", help="run the whole journey from kaizeval.yaml (connect, test, review, recommend, compare)")

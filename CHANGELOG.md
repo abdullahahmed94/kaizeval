@@ -35,6 +35,12 @@ All notable changes to this project are documented here. The format follows
     threshold when another one agrees with people clearly better.
 
 ### Changed
+- `kaizeval init` asks three questions (where the agent is, what to test it on, which local model
+  reviews) and writes a short project file with only those choices. `--agent`, `--source` and
+  `--model` answer them on the command line; `--full` writes every setting with comments, as
+  before. Without a terminal and without those options the full file is still written.
+- Every decision now comes with a plain two-sentence summary and one next step (`headline`,
+  `next_step`): at the top of the report, on the evaluation page and in `kaizeval run`.
 - Waiting for a job (`kaizeval run`, the CLI) no longer stops after one hour of total duration; it
   stops when the job reports no progress for that long. Long runs with slow models finish.
 - On Windows, `kaizeval run` asks the system not to go to sleep while a run is in progress.

@@ -149,11 +149,10 @@ that every fake-provider result carries.
 |---|---|---|
 | ![Overview page with the journey checklist](docs/images/console-overview.jpg) | ![Optimization run: result, the continue-or-release decision and the timeline](docs/images/console-optimization.jpg) | ![Paired A/B comparison with confidence interval and verdict](docs/images/console-ab-comparison.jpg) |
 
-## Test your own agent in three commands
+## Test your own agent in two commands
 
 ```bash
-kaizeval init        # writes kaizeval.yaml
-# edit kaizeval.yaml: your model, your agent's URL, your documents and requirements
+kaizeval init        # asks three questions: your agent's URL, its documents, your local model
 kaizeval run
 ```
 

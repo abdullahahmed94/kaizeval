@@ -147,6 +147,16 @@ judge is uncalibrated again until you run it once more.
 `GET /evaluation-runs/{id}/trust`, the evaluation page of the console, the report, and
 `kaizeval run` all show it.
 
+The decision comes with two things written for someone who reads nothing else:
+
+- `headline`: what happened and whether to believe it, in two plain sentences, for example
+  "The agent answered 41 of 50 questions acceptably (82%). This figure is not confirmed yet: the
+  model reviewer that produced it has never been checked against a person."
+- `next_step`: the one thing to do next.
+
+They open the report ("In short"), the evaluation page of the console and the output of
+`kaizeval run`. The reasons and the per-judge table stay below for the detail.
+
 | Decision | When |
 |---|---|
 | `FAIL` | A critical case failed (no overall score outweighs that), or the score is below the target you passed |

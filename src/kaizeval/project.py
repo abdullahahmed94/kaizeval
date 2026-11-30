@@ -17,6 +17,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import secrets
 import socket
 from collections.abc import Callable
@@ -161,6 +162,48 @@ def write_template(directory: Path, *, force: bool = False) -> Path:
         raise ProjectError(f"{path} already exists (use --force to overwrite it)")
     directory.mkdir(parents=True, exist_ok=True)
     path.write_text(TEMPLATE, encoding="utf-8")
+    return path
+
+
+QUESTIONS = (
+    ("agent", "Where is your agent? (the URL it answers on)", "http://127.0.0.1:8200/chat"),
+    ("source", "What should it be tested on? (a folder of its documents, or a .csv/.jsonl file of your own questions)", "docs"),
+    ("model", "Which local model reviews the answers? (an Ollama model name, or 'none' for fixed rules only)", "none"),
+)
+
+
+def write_short(directory: Path, *, agent: str, source: str = "", model: str = "", force: bool = False) -> Path:
+    """The project file from three answers. Everything else keeps its default and is left out of the file,
+    so a first-time user sees only what they chose. `kaizeval init --full` writes every setting with comments."""
+    path = directory / CONFIG_NAME
+    if path.exists() and not force:
+        raise ProjectError(f"{path} already exists (use --force to overwrite it)")
+    if not agent.strip().lower().startswith(("http://", "https://")):
+        raise ProjectError("the agent must be a URL that starts with http:// or https://")
+    name = re.sub(r"[^a-z0-9]+", "-", directory.resolve().name.lower()).strip("-") or "my-agent"
+    source, model = source.strip(), model.strip()
+    quoted = lambda value: json.dumps(value, ensure_ascii=False)  # noqa: E731  (a JSON string is a valid YAML string)
+    lines = ["# Kaizeval project file. Run `kaizeval run` in this folder.",
+             "# Only what you chose is here; every other setting has a default.",
+             "# All settings, with comments: `kaizeval init --full` or docs/PROJECT_MODE.md.",
+             f"project: {name}", "", "# The agent you want to test.", "agent:", f"  url: {quoted(agent.strip())}"]
+    if model and model.lower() != "none":
+        lines += ["", "# The model that writes the tests and reviews the answers (a local Ollama model).",
+                  "# A hosted provider instead: change base_url, add `api_key_env: NAME_OF_THE_ENVIRONMENT_VARIABLE`",
+                  "# and `allow_public: true` here, and add `network: connected` at the top level.",
+                  "model:", "  base_url: http://localhost:11434/v1", f"  model: {quoted(model)}"]
+    else:
+        lines += ["", "# No model: answers are checked by fixed rules only. To add a reviewer, see `model` in docs/PROJECT_MODE.md."]
+    if source.lower().endswith((".csv", ".jsonl", ".json")):
+        lines += ["", "# Your own questions, each with its approved answer.", "tests:", f"  import: [{quoted(source)}]",
+                  "  cases: 0              # write no further questions", "  holdout_fraction: 0"]
+    elif source:
+        lines += ["", "# What the agent should know, and what it is supposed to do. Tests are written from these.",
+                  f"knowledge: [{quoted(source)}]", "requirements: |", "  Answer questions using only the documents.",
+                  "  Say you do not know when the documents do not contain the answer."]
+    directory.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    load_config(path)  # what is written must be a file that runs
     return path
 
 
@@ -783,7 +826,8 @@ def _run(engine: Engine, config: dict[str, Any], root: Path, *, holdout: bool, r
         "unchanged_runs": unchanged, "decision_options": options,
         "failures": failures, "recommendations": recommendations, "comparison_with_baseline": comparison,
         "optimization": optimization, "holdout": holdout_result, "report": str(report_path),
-        "trust": {"decision": trust["decision"], "reasons": trust["reasons"], "judges": trust["judges"]},
+        "trust": {"decision": trust["decision"], "headline": trust["headline"], "next_step": trust["next_step"],
+                  "reasons": trust["reasons"], "judges": trust["judges"]},
         "console": engine.url, "notes": notes, "next_steps": next_steps,
     }
     (root / STATE_DIR / "last-result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -821,6 +865,8 @@ def format_result(result: dict[str, Any]) -> str:
     """A short human-readable summary of a run."""
     pct = lambda v: "n/a" if v is None else f"{v:.1%}"  # noqa: E731
     lines = ["", f"Kaizeval: {result['project']}"]
+    if (result.get("trust") or {}).get("headline"):
+        lines += [f"  {result['trust']['headline']}", f"  Next step: {result['trust']['next_step']}", ""]
     if result["synthetic"]:
         lines.append("  SYNTHETIC: the fake model provider was used; reviewer scores are not a real evaluation.")
     lines.append(f"  score {pct(result['overall'])} (target {pct(result['target'])})   pass rate {pct(result['pass_rate'])}   "

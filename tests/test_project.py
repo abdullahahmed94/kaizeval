@@ -48,6 +48,43 @@ def test_init_creates_a_valid_project_file(tmp_path, capsys):
     assert cli.main(["init", str(tmp_path), "--force"]) == cli.EXIT_OK
 
 
+def test_init_from_three_answers_writes_a_short_file_that_runs(tmp_path, capsys, monkeypatch):
+    docs = tmp_path / "With Documents"
+    assert cli.main(["init", str(docs), "--agent", "http://127.0.0.1:8200/chat", "--source", "docs", "--model", "qwen2.5:7b"]) == cli.EXIT_OK
+    text = (docs / "kaizeval.yaml").read_text(encoding="utf-8")
+    assert len(text.splitlines()) < 25 and "optimize" not in text and "trust" not in text      # only what was chosen
+    config = load_config(docs / "kaizeval.yaml")
+    assert config["project"] == "with-documents" and config["agent"]["url"] == "http://127.0.0.1:8200/chat"
+    assert config["knowledge"] == ["docs"] and "only the documents" in config["requirements"]
+    assert config["model"] == {"base_url": "http://localhost:11434/v1", "model": "qwen2.5:7b"}
+    assert config["tests"]["cases"] == 30 and config["evaluation"]["reviewers"] == 2            # everything else is a default
+    # own questions instead of documents, and no model
+    own = tmp_path / "own"
+    assert cli.main(["init", str(own), "--agent", "https://agent.example/chat", "--source", "approved qa.csv", "--model", "none"]) == cli.EXIT_OK
+    config = load_config(own / "kaizeval.yaml")
+    assert config["tests"]["import"] == ["approved qa.csv"] and config["tests"]["cases"] == 0 and config["model"] is None
+    assert config["knowledge"] == []
+    # the three questions, answered at a terminal; Enter keeps the suggestion
+    asked: list[str] = []
+    replies = iter(["http://localhost:9000/ask", "", "none"])
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr("builtins.input", lambda prompt="": (asked.append(prompt), next(replies))[1])
+    typed = tmp_path / "typed"
+    assert cli.main(["init", str(typed)]) == cli.EXIT_OK
+    assert len(asked) == 3 and "Where is your agent" in asked[0]
+    config = load_config(typed / "kaizeval.yaml")
+    assert config["agent"]["url"] == "http://localhost:9000/ask" and config["knowledge"] == ["docs"] and config["model"] is None
+    assert cli.main(["init", str(typed)]) == cli.EXIT_ERROR and len(asked) == 3                # an existing file is refused before asking
+    # --full keeps the commented file with every setting, and asks nothing
+    assert cli.main(["init", str(tmp_path / "full"), "--full"]) == cli.EXIT_OK and len(asked) == 3
+    assert "optimize:" in (tmp_path / "full" / "kaizeval.yaml").read_text(encoding="utf-8")
+    capsys.readouterr()
+    assert cli.main(["init", str(tmp_path / "bad"), "--source", "docs"]) == cli.EXIT_ERROR
+    assert "--agent is required" in capsys.readouterr().err
+    assert cli.main(["init", str(tmp_path / "bad"), "--agent", "my-agent"]) == cli.EXIT_ERROR
+    assert "http://" in capsys.readouterr().err and not (tmp_path / "bad" / "kaizeval.yaml").exists()
+
+
 @pytest.mark.parametrize("config,message", [
     ({"agent": {}}, "agent.url is required"),
     ({"agent": {"url": "http://x"}, "typo": 1}, "unknown setting"),

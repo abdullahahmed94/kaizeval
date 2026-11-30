@@ -6,7 +6,7 @@ often as you like.
 
 ```bash
 pip install kaizeval
-kaizeval init          # writes kaizeval.yaml
+kaizeval init          # asks three questions and writes kaizeval.yaml
 kaizeval run           # connect, write tests, test, review, recommend, compare
 ```
 
@@ -233,7 +233,7 @@ you whether to continue or to release.
 
 | Command | Purpose |
 |---|---|
-| `kaizeval init [dir] [--force]` | Write a commented `kaizeval.yaml` |
+| `kaizeval init [dir] [--force]` | Ask three questions (agent URL, documents or questions file, local model) and write a short `kaizeval.yaml`. `--agent`, `--source`, `--model` answer them on the command line; `--full` writes every setting with comments instead |
 | `kaizeval run [-c file] [--continue] [--holdout] [--regenerate] [--reset-baseline] [--json] [--no-input] [--url URL]` | Run the journey. `--continue` keeps improving from where the loop stopped |
 | `kaizeval release approve\|reject [-c file] [--note text]` | Decide on the candidate of the last optimization |
 | `kaizeval mcp` | Serve the MCP tools over stdio |

@@ -22,7 +22,9 @@ Kaizeval tests an AI agent against its own documents and requirements and report
 
 Typical loop:
 1. `init_project` once, then edit kaizeval.yaml (agent.url, model, knowledge, requirements).
-2. `evaluate_agent`. Read `failures` and `recommendations`.
+2. `evaluate_agent`. Tell the user `trust.headline` and `trust.next_step` in those words: they say
+   what happened, whether the figure can be believed, and the one thing to do next. Then read
+   `failures` and `recommendations`.
 3. Apply the recommendations to the agent's code or configuration, restart the agent, and call
    `evaluate_agent` again. `comparison_with_baseline` tells you whether the change really helped
    ("improved"), hurt ("regressed") or made no demonstrable difference ("inconclusive").

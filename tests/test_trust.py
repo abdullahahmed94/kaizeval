@@ -370,6 +370,42 @@ def test_the_answers_of_a_run_become_a_file_to_label(client, sample_agent):
     new_user(client).get(f"/workspaces/{s.ws}/evaluation-runs/{run['id']}/labelling-file", expect=404)
 
 
+def test_every_decision_says_what_happened_and_what_to_do_next():
+    def words(decision: str, judges: list[dict[str, Any]], **over: Any) -> tuple[str, str]:
+        facts = {"scored": 50, "passed": 41, "critical": 0, "needs_review": 0, "min_cases": 20, "synthetic": False,
+                 "completed": True, "below_target": False, **over}
+        return trust.plain_words(decision, ["reason"], judges, **facts)
+
+    judge = {"role": "evaluator_primary", "model": "m", "reasons": ["only 3 answer(s) that people rejected"]}
+    headline, step = words("INSUFFICIENT_EVIDENCE", [{**judge, "status": "not_calibrated"}])
+    assert headline.startswith("The agent answered 41 of 50 questions acceptably (82%).")
+    assert "never been checked against a person" in headline
+    assert "Answers to label" in step and "30" in step and "10" in step
+    headline, step = words("INSUFFICIENT_EVIDENCE", [{**judge, "status": "insufficient_evidence"}])
+    assert "too few" in headline and "only 3 answer(s) that people rejected" in step
+    headline, step = words("REVIEW_REQUIRED", [{**judge, "status": "unreliable", "suggested_threshold": {"threshold": 0.85}}])
+    assert "A person should check it" in headline and "pass threshold of 0.85" in step
+    headline, step = words("REVIEW_REQUIRED", [{**judge, "status": "unreliable"}])
+    assert "different model" in step and "threshold" not in step
+    headline, step = words("FAIL", [{**judge, "status": "calibrated"}], critical=2)
+    assert "It does not pass: 2 critical question(s)" in headline and step.startswith("Read the 2 critical case(s)")
+    headline, step = words("INSUFFICIENT_EVIDENCE", [], scored=4, passed=4)
+    assert "too few" in headline and "at least 20" in step
+    headline, step = words("INSUFFICIENT_EVIDENCE", [{**judge, "status": "insufficient_evidence"}], synthetic=True)
+    assert "not real" in headline and "real model" in step
+    headline, step = words("FAIL", [{**judge, "status": "calibrated"}], below_target=True)
+    assert "below your target" in headline and "recommendations" in step
+    headline, step = words("REVIEW_REQUIRED", [{**judge, "status": "calibrated"}], needs_review=3)
+    assert "3 answer(s) need a person" in headline and step.startswith("Review the 3")
+    headline, step = words("PASS", [{**judge, "status": "calibrated"}])
+    assert "can be relied on" in headline and step.startswith("Nothing is required")
+    assert "no model reviewer" in words("PASS", [])[0]
+    assert words("PASS", [], scored=0, passed=0, min_cases=0)[0].startswith("No answer could be scored")
+    for decision in ("PASS", "FAIL", "REVIEW_REQUIRED", "INSUFFICIENT_EVIDENCE"):   # always two sentences and one action
+        headline, step = words(decision, [])
+        assert headline and step and "\n" not in headline + step
+
+
 # --- what a run is worth ------------------------------------------------------------------
 
 
@@ -399,6 +435,9 @@ def test_run_decision_follows_the_evidence(client, sample_agent, mock_model):
         assert first["basis"] == "model judges" and first["judges"][0]["status"] == "not_calibrated"
         assert first["decision"] == ("FAIL" if critical else "INSUFFICIENT_EVIDENCE")
         assert any("never been compared with human labels" in reason for reason in first["reasons"])
+        assert first["headline"].startswith("The agent answered ") and first["next_step"]
+        if not critical:
+            assert "never been checked against a person" in first["headline"] and "Answers to label" in first["next_step"]
         assert s.get(path, params={"min_cases": 500})["reasons"]
 
         # an unreliable judge sends the run to review
@@ -423,6 +462,7 @@ def test_run_decision_follows_the_evidence(client, sample_agent, mock_model):
         markdown = s.client.get(f"/api/v1/workspaces/{s.ws}/reports/{run['id']}", params={"format": "md"},
                                 headers={"Authorization": f"Bearer {s.token}"}).text
         assert "## How far to trust this result" in markdown and "| evaluator_primary | judge-model | calibrated |" in markdown
+        assert markdown.index("## In short") < markdown.index("## Result") and "**Next step:**" in markdown
     finally:
         mock_model.judge = None
     assert fake_id and json.dumps(third)

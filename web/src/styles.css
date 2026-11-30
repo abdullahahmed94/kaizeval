@@ -434,6 +434,7 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .flag-row { display: flex; gap: 0.35rem; flex-wrap: wrap; margin: 0.4rem 0; }
 td .flag-row { margin: 0; }
 
+.lead { font-size: 1.05rem; margin: 0 0 0.75rem; }
 details { margin: 0.6rem 0; }
 summary { cursor: pointer; color: var(--accent); }
 
