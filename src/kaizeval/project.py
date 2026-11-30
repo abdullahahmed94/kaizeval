@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import socket
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -274,7 +275,7 @@ def _free_port() -> int:
 def _keep_awake(on: bool) -> None:
     """A run can take hours; a computer that goes to sleep in the middle loses it. On Windows, ask the system
     not to sleep while the run is in progress (the display may still turn off). Elsewhere this does nothing."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         return
     import contextlib
     import ctypes
