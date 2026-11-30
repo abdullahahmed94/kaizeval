@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0]
+
 ### Added
 - Trust ([docs/TRUST.md](docs/TRUST.md)): measure the model reviewers against people.
   - Golden sets: import agent answers that people have judged (`POST /golden-sets:import`,

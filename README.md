@@ -295,7 +295,7 @@ Exit code `0` passes, `1` means a quality gate failed, `2` is an operational err
 Action:
 
 ```yaml
-- uses: abdullahahmed94/kaizeval@v0.3.0
+- uses: abdullahahmed94/kaizeval@v0.4.0
   with:
     url: ${{ vars.KAIZEVAL_URL }}
     email: ${{ secrets.KAIZEVAL_EMAIL }}
